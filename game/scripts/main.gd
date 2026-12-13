@@ -5,7 +5,8 @@ extends Node
 ##   --caves=PATH                 look for caves here too
 ##   --screenshot-menu=FILE.png   save a picture of the menu, then quit
 ##   --screenshot-cave=ID:FILE.png  open cave ID, save a picture, then quit
-##   --test-run=ID:FOLDER         open cave ID, try both flight modes and GI on/off,
+##   --shot=ID:FILE.png [--pose=x,y,z,lx,ly,lz] [--flashlight]   one clean picture (no HUD) from a fixed camera
+##   --test-run=ID:FOLDER         open cave ID, try both flight modes and both lighting modes,
 ##                                save screenshots and print frame rates, then quit
 
 const MenuScript := preload("res://scripts/menu.gd")
@@ -19,6 +20,16 @@ func _ready() -> void:
 		if arg.begins_with("--screenshot-menu="):
 			_show_menu()
 			_screenshot_then_quit(arg.trim_prefix("--screenshot-menu="), 1.0)
+			return
+		if arg.begins_with("--shot="):
+			var spec3 := arg.trim_prefix("--shot=")
+			var id3 := spec3.get_slice(":", 0)
+			for cave in CaveLibrary.find_caves():
+				if cave.get("id", "") == id3:
+					_single_shot(cave, spec3.substr(id3.length() + 1))
+					return
+			push_error("No cave with id %s" % id3)
+			get_tree().quit(1)
 			return
 		if arg.begins_with("--test-run="):
 			var spec2 := arg.trim_prefix("--test-run=")
@@ -95,14 +106,14 @@ func _test_run(view: Node, folder: String, id: String) -> void:
 	var start := cam.global_transform
 
 	await _wait(1.5)
-	print("upright GI off: %.0f fps" % await _measure_fps(3.0))
-	await _save(folder.path_join("%s_upright_gi_off.png" % id))
+	print("upright, lit: %.0f fps" % await _measure_fps(3.0))
+	await _save(folder.path_join("%s_upright_lit.png" % id))
 
-	view.set_gi(true)
-	await _wait(4.0)   # let GI settle
-	print("upright GI on: %.0f fps" % await _measure_fps(3.0))
-	await _save(folder.path_join("%s_upright_gi_on.png" % id))
-	view.set_gi(false)
+	view.set_lit(false)
+	await _wait(0.5)
+	print("upright, flashlight: %.0f fps" % await _measure_fps(3.0))
+	await _save(folder.path_join("%s_upright_flashlight.png" % id))
+	view.set_lit(true)
 
 	# Starfighter: roll 35 deg right and pitch up 15 deg, as if mid-manoeuvre.
 	cam.set_mode(cam.Mode.STARFIGHTER)
@@ -140,3 +151,33 @@ func _save(file: String) -> void:
 	DirAccess.make_dir_recursive_absolute(file.get_base_dir())
 	get_viewport().get_texture().get_image().save_png(file)
 	print("screenshot saved: ", file)
+
+
+func _single_shot(cave: Dictionary, file: String) -> void:
+	var pose := PackedFloat64Array()
+	var flashlight := false
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--pose="):
+			for v in arg.trim_prefix("--pose=").split(","):
+				pose.append(float(v))
+		elif arg == "--flashlight":
+			flashlight = true
+	if pose.size() == 6:
+		cave = cave.duplicate()
+		cave["start_position"] = [pose[0], pose[1], pose[2]]
+		cave["start_look"] = [pose[3], pose[4], pose[5]]
+	var t0 := Time.get_ticks_msec()
+	var view := _open_cave(cave)
+	await view.loaded
+	print("load time: %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
+	view.hide_overlay()
+	if flashlight:
+		view.set_lit(false)
+	await _wait(1.5)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	print("fps: %.0f" % await _measure_fps(3.0))
+	var info := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+	var vram := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
+	print("triangles drawn: %d   video memory: %.0f MB" % [info, vram / 1e6])
+	await _save(file)
+	get_tree().quit(0)

@@ -1,7 +1,7 @@
 extends Node3D
 ## One cave: loads its .glb at runtime, adds lights, the fly camera, the HUD
 ## and the pause menu.
-##   F: switch flight mode   G: global illumination on/off   H: hide/show HUD   Esc: pause menu
+##   F: switch flight mode   G: flashlight / lit   H: hide/show HUD   Esc: pause menu
 
 signal loaded
 signal back_to_menu
@@ -16,7 +16,11 @@ const MODE_HELP := {
 
 var cave: Dictionary
 var camera: Camera3D
-var gi_enabled := false
+var lit := true      # true = whole cave lit (default), false = flashlight only
+
+var _lamp: SpotLight3D
+var _sun: DirectionalLight3D
+var _fill: DirectionalLight3D
 
 var _env: Environment
 var _hud: Control
@@ -53,15 +57,30 @@ func _ready() -> void:
 	camera.mode_changed.connect(_on_mode_changed)
 
 	# Headlamp: a spotlight fixed to the camera.
-	var lamp := SpotLight3D.new()
-	lamp.spot_range = 40.0
-	lamp.spot_angle = 38.0
-	lamp.spot_angle_attenuation = 0.8
-	lamp.spot_attenuation = 1.2
-	lamp.light_energy = 3.0
-	lamp.light_color = Color(1.0, 0.96, 0.88)
-	lamp.position = Vector3(0.12, -0.08, 0)   # a little to the side, like a real lamp
-	camera.add_child(lamp)
+	_lamp = SpotLight3D.new()
+	_lamp.spot_range = 40.0
+	_lamp.spot_angle = 38.0
+	_lamp.spot_angle_attenuation = 0.8
+	_lamp.spot_attenuation = 1.2
+	_lamp.light_energy = 3.0
+	_lamp.light_color = Color(1.0, 0.96, 0.88)
+	_lamp.position = Vector3(0.12, -0.08, 0)   # a little to the side, like a real lamp
+	camera.add_child(_lamp)
+
+	# Lit mode: bright even ambient shows every wall in its true scan colour,
+	# plus a soft light from just behind your eyes (it turns with the camera),
+	# so bumps and ledges still read as 3D whichever way you look.
+	_sun = DirectionalLight3D.new()
+	_sun.rotation_degrees = Vector3(-12, 15, 0)   # angled slightly down and across the view
+	_sun.light_energy = 0.55
+	_sun.light_color = Color(1.0, 0.98, 0.95)
+	_sun.shadow_enabled = false
+	camera.add_child(_sun)
+	_fill = DirectionalLight3D.new()
+	_fill.rotation_degrees = Vector3(-70, 0, 0)   # gentle light from above
+	_fill.light_energy = 0.15
+	_fill.shadow_enabled = false
+	add_child(_fill)
 
 	var ui := CanvasLayer.new()
 	add_child(ui)
@@ -69,7 +88,6 @@ func _ready() -> void:
 	_hud = Control.new()
 	_hud.set_script(HudScript)
 	_hud.camera = camera
-	_hud.gi_supported = gi_supported()
 	_hud.visible = false
 	ui.add_child(_hud)
 
@@ -99,22 +117,17 @@ func _ready() -> void:
 	_thread.start(_read_gltf.bind(path))
 
 
-## Real-time GI (SDFGI) needs the Forward+ renderer. On old GPUs Godot falls
-## back to the Compatibility (OpenGL) renderer, which has no GI.
-static func gi_supported() -> bool:
-	return RenderingServer.get_current_rendering_method() == "forward_plus"
-
-
-func set_gi(on: bool) -> void:
-	if on and not gi_supported():
-		_hud.flash("GI not supported on this GPU")
-		return
-	gi_enabled = on
-	_env.sdfgi_enabled = on
-	_env.ssao_enabled = on
-	_env.ssil_enabled = on
-	# With GI the bounced headlamp light does the filling in, so less flat ambient.
-	_env.ambient_light_energy = 0.04 if on else 0.12
+## G switches between the two lighting modes.
+##   Lit: the whole cave evenly lit in its scan colours (default).
+##   Flashlight: dark cave, only your headlamp and a faint glow.
+func set_lit(on: bool) -> void:
+	lit = on
+	_lamp.visible = not on
+	_sun.visible = on
+	_fill.visible = on
+	_env.ambient_light_color = Color(1, 1, 1) if on else Color(0.55, 0.6, 0.7)
+	_env.ambient_light_energy = 0.8 if on else 0.12
+	_env.tonemap_mode = Environment.TONE_MAPPER_LINEAR if on else Environment.TONE_MAPPER_FILMIC
 
 
 func _read_gltf(path: String) -> Array:
@@ -138,7 +151,8 @@ func _on_gltf_read() -> void:
 		return
 	add_child(model)
 	_apply_cave_material(model)
-	_setup_gi_for_size()
+	_apply_lod_ranges(model)
+	set_lit(lit)
 	_place_camera()
 	_status.visible = false
 	_hud.visible = true
@@ -152,25 +166,44 @@ func _on_gltf_read() -> void:
 ## Use one simple material everywhere: colour from the scan, rough rock,
 ## visible from both sides (in case a patch of wall faces the wrong way).
 func _apply_cave_material(root: Node) -> void:
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 1.0
-	mat.metallic = 0.0
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/cave_rock.gdshader")
 	for mi in root.find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).material_override = mat
-		(mi as MeshInstance3D).gi_mode = GeometryInstance3D.GI_MODE_STATIC   # SDFGI sees it
 
 
-## SDFGI cell size: fine for a small passage, coarser for a big cave.
-func _setup_gi_for_size() -> void:
-	var size := _bounds_size().length()
-	_env.sdfgi_min_cell_size = clampf(size / 400.0, 0.02, 0.4)
-	_env.sdfgi_cascades = 4 if size < 50.0 else 6
-	_env.sdfgi_use_occlusion = true
-	_env.sdfgi_energy = 1.2
-	_env.sdfgi_bounce_feedback = 0.6
-	_env.ssao_radius = clampf(size / 60.0, 0.3, 2.0)
+## Big caves come in chunks, each with 3 detail levels (nodes named c012_l0/_l1/_l2).
+## Godot shows exactly one level per chunk depending on camera distance:
+## full detail nearby, a quarter of the triangles further out, a sixteenth far away.
+func _apply_lod_ranges(root: Node) -> void:
+	var ranges: Dictionary = cave.get("lod_ranges", {})
+	var count := 0
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var n := String(mi.name)
+		var parts := n.split("_l")
+		if parts.size() != 2 or not ranges.has(parts[0]):
+			continue
+		var r: Array = ranges[parts[0]]
+		var level := int(parts[1])
+		var gi := mi as GeometryInstance3D
+		var margin := float(r[0]) * 0.05   # small overlap so levels don't flicker at the boundary
+		match level:
+			0:
+				gi.visibility_range_begin = 0.0
+				gi.visibility_range_end = r[0]
+				gi.visibility_range_end_margin = margin
+			1:
+				gi.visibility_range_begin = r[0]
+				gi.visibility_range_begin_margin = margin
+				gi.visibility_range_end = r[1]
+				gi.visibility_range_end_margin = margin
+			_:
+				gi.visibility_range_begin = r[1]
+				gi.visibility_range_begin_margin = margin
+				gi.visibility_range_end = 0.0
+		count += 1
+	if count:
+		print("detail levels set on %d chunk meshes" % count)
 
 
 func _bounds_size() -> Vector3:
@@ -218,12 +251,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_F:
 			camera.toggle_mode()
 		KEY_G:
-			set_gi(not gi_enabled)
-			if gi_supported():
-				_hud.flash("Global illumination: " + ("ON" if gi_enabled else "OFF"), 1.5)
+			set_lit(not lit)
+			_hud.flash("LIT: whole cave lit" if lit else "FLASHLIGHT", 1.5)
 		KEY_H:
 			_hud.visible = not _hud.visible
 			_credit.visible = _hud.visible
+
+
+## Hide HUD, credit and help text (used for clean comparison pictures).
+func hide_overlay() -> void:
+	_hud.visible = false
+	_credit.visible = false
 
 
 func _set_paused(p: bool) -> void:

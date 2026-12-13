@@ -9,8 +9,11 @@ Cave Game: Godot game and processing pipeline for lidar cave scans
 
 Double-click `Play Cave Explorer.bat` (or the "Cave Explorer" desktop shortcut).
 
-Controls: mouse to look, W A S D to move, Space/E up, Ctrl/Q down, Shift faster,
-mouse wheel changes speed, Esc for the menu.
+Controls: mouse to look, W A S D to move, Space up, Ctrl/C down, Shift faster,
+mouse wheel changes speed. F switches flight mode (upright / starfighter, where Q/E roll),
+G switches lighting (lit / flashlight), H hides the HUD, Esc for the menu.
+
+The game uses Godot's Compatibility (OpenGL 3.3) renderer so it runs on modest graphics cards.
 
 ## Edit the game
 

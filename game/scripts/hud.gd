@@ -16,7 +16,6 @@ const MARK := Color(1.0, 0.80, 0.25)
 const PANEL := Color(0, 0, 0, 0.45)
 
 var camera: Camera3D
-var gi_supported := true
 
 var _font: Font
 var _mode_label: Label
@@ -52,8 +51,7 @@ func _ready() -> void:
 
 
 func update_tip() -> void:
-	var gi := "G: global illumination" if gi_supported else "G: GI not supported on this GPU"
-	_tip.text = "F: switch flight mode  |  %s  |  H: hide HUD  |  Esc: menu" % gi
+	_tip.text = "F: switch flight mode  |  G: flashlight / lit  |  H: hide HUD  |  Esc: menu"
 
 
 func set_mode_text(text: String) -> void:

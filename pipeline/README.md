@@ -42,16 +42,19 @@ on the cave's menu card. If the cave comes out lying on its side, run it again w
 2. **Surface (Open3D).** Works out which way each bit of wall faces, pointing it towards the open
    cave so you see the walls from inside. Wraps a surface over the points (Poisson reconstruction),
    then cuts away the parts Poisson invents where there was no scan data.
-3. **Shrink.** Colours the surface from the scan (or uses intensity as grey if there is no colour),
-   then simplifies it to about 300,000 triangles.
-4. **Package.** Writes the `.glb`, tidies it with gltfpack, makes the thumbnail and picks a
-   starting spot out in the open passage.
+   Big caves are split into chunks of about 600,000 points so each one can be surfaced at
+   close to scan resolution (1–2 cm).
+3. **Detail levels.** Colours each chunk from the scan (or uses intensity as grey if there is no
+   colour) and keeps 3 versions of it: full detail, a quarter and a sixteenth of the triangles.
+   The game shows full detail nearby and the lighter versions further away.
+4. **Package.** Writes all chunks into one `.glb` (nodes `c000_l0`, `c000_l1`, ... with the switch
+   distances in `cave.json` as `lod_ranges`), makes the thumbnail and picks a starting spot out in
+   the open passage. Files stay under about 1 GB even for the biggest caves.
 
 ## Options
 
 | option | what it does |
 |---|---|
-| `--triangles 300000` | triangle budget for the model. More = more detail, bigger file |
 | `--voxel 0.02` | thinning size in metres (default picks 1–2 cm based on scan size) |
 | `--up y` | use when the scan has Y pointing up instead of Z (glTF meshes are always Y-up). Tip: the up axis is usually the one with the smallest range in `pdal info --summary` |
 | `--reuse-master` | skip the slow cleaning step and rebuild from `master\cave.copc.laz` (minutes instead of tens of minutes on big scans) |
@@ -59,10 +62,9 @@ on the cave's menu card. If the cave comes out lying on its side, run it again w
 
 ## Known limits (prototype)
 
-- One level of detail per cave. Big caves get coarse at 300k triangles. Next step: cut big caves
-  into chunks with 2–3 detail levels each (TODO in the script).
-- gltfpack runs in plain mode. Godot 4.8 cannot load quantized (`KHR_mesh_quantization`) or
-  meshopt-compressed files at runtime (tested), so models are about 25 bytes per triangle.
+- Models are not compressed. Godot 4.8 cannot load quantized (`KHR_mesh_quantization`) or
+  meshopt-compressed glTF at runtime (tested), so gltfpack is no longer used; about 25 bytes per triangle.
+- At most 20 million points go into surfacing; bigger scans are thinned to that first.
 - The thumbnail is a shaded top-down map, not a view from inside.
 - Cleaning a 300+ million point scan takes about 20 minutes, mostly reading the LAZ file on one CPU core.
 - Scans without colour (XYZ only) come out plain grey; scans with only intensity get a grey from the intensity.

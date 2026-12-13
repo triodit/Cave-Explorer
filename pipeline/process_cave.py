@@ -47,8 +47,13 @@ from scipy.spatial import cKDTree
 DEFAULT_CAVES_ROOT = Path(r"D:\CaveGame\caves")
 DEFAULT_GLTFPACK = Path(r"D:\CaveGame\tools\gltfpack\gltfpack.exe")
 
-# How many points we let Poisson work on. More = more detail but slower.
-MESH_POINT_BUDGET = 4_000_000
+# Most points we turn into surface for one cave. Caves with more cleaned points
+# than this are thinned evenly first (about 20M points -> ~0.5-0.8 GB download).
+MESH_POINT_BUDGET = 20_000_000
+# Caves are cut into chunks of about this many points (~400-600k triangles at full
+# detail), each built separately at full resolution and given 3 levels of detail.
+CHUNK_POINTS = 600_000
+LOD_SHARES = (1.0, 0.25, 0.0625)   # full, quarter, sixteenth of the triangles
 
 
 def log(msg):
@@ -457,23 +462,52 @@ def orient_normals_inward(pcd, spacing):
     log(f"normals pointed into the cave ({len(radii)} neighbourhood sizes, {flip.mean()*100:.0f}% flipped)")
 
 
-def build_mesh(xyz, rgb, target_tris):
+def split_into_boxes(pts, max_pts):
+    """Cut space into boxes holding at most max_pts points each (split the longest side at the median)."""
+    out = []
+    stack = [(np.arange(len(pts)), pts.min(0) - 1e-3, pts.max(0) + 1e-3)]
+    while stack:
+        ii, lo, hi = stack.pop()
+        ax = int(np.argmax(hi - lo))
+        if len(ii) <= max_pts:
+            out.append((lo, hi, len(ii)))
+            continue
+        cut = float(np.median(pts[ii, ax]))
+        m = pts[ii, ax] < cut
+        if m.all() or not m.any():
+            out.append((lo, hi, len(ii)))
+            continue
+        lhi = hi.copy(); lhi[ax] = cut
+        rlo = lo.copy(); rlo[ax] = cut
+        stack.append((ii[m], lo, lhi))
+        stack.append((ii[~m], rlo, hi))
+    return out
+
+
+def build_chunks(xyz, rgb):
+    """
+    Build the cave surface in chunks at (close to) the scan's real resolution.
+
+    For each chunk: Poisson surface from that chunk's points plus a margin of its
+    neighbours' points, keep the surface where there is scan data (small scan
+    "shadows" up to a few cm across are filled, large unscanned areas stay open),
+    cut it to the chunk's box, smooth away scanner noise, then make three levels
+    of detail. Chunk borders are protected while simplifying so neighbours still meet.
+    """
     pcd = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz))
     pcd.colors = o3d.utility.Vector3dVector(rgb)
-
     spacing = median_spacing(xyz)
     if len(xyz) > MESH_POINT_BUDGET:
-        # Surface points: count goes with 1/size^2, so scale the cube accordingly.
-        # The first guess is usually low, so repeat until we are near the budget.
         v = spacing * math.sqrt(len(xyz) / MESH_POINT_BUDGET)
         full = pcd
-        for _ in range(4):
+        for _ in range(5):
             pcd = full.voxel_down_sample(v)
-            if len(pcd.points) <= MESH_POINT_BUDGET * 1.15:
+            if len(pcd.points) <= MESH_POINT_BUDGET * 1.1:
                 break
             v *= math.sqrt(len(pcd.points) / MESH_POINT_BUDGET)
+        del full
         spacing = median_spacing(np.asarray(pcd.points))
-        log(f"meshing on {len(pcd.points):,} points (spacing {spacing*100:.1f} cm)")
+    log(f"meshing {len(pcd.points):,} points (spacing {spacing*100:.1f} cm)")
 
     t = time.time()
     pcd.estimate_normals(o3d.geometry.KDTreeSearchParamHybrid(radius=spacing * 6, max_nn=30))
@@ -481,58 +515,67 @@ def build_mesh(xyz, rgb, target_tris):
     log(f"normals done ({time.time()-t:.0f} s)")
 
     pts = np.asarray(pcd.points)
-    diag = float(np.linalg.norm(pts.max(0) - pts.min(0)))
-    # Octree depth so the finest cell is about the point spacing.
-    # Capped at 11: deeper gives tens of millions of triangles that we would only
-    # throw away again when shrinking to the game budget (and shrinking that far
-    # in one go leaves spiky shards).
-    depth = int(np.clip(math.ceil(math.log2(diag / max(spacing, 1e-4))), 8, 11))
-    t = time.time()
-    log(f"Poisson surface, depth {depth} ...")
-    mesh, dens = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
-        pcd, depth=depth, n_threads=-1)
-    dens = np.asarray(dens)
-    log(f"Poisson made {len(mesh.triangles):,} triangles ({time.time()-t:.0f} s)")
-
-    # Trim: Poisson closes the surface everywhere, even where there was no scan.
-    # Remove surface that is far from any real point, and the lowest-density bits.
+    nrm = np.asarray(pcd.normals)
+    cols = np.asarray(pcd.colors)
     tree = cKDTree(pts)
-    dist, _ = tree.query(np.asarray(mesh.vertices), k=1, workers=-1)
-    far = dist > spacing * 4
-    thin = dens < np.quantile(dens, 0.03)
-    mesh.remove_vertices_by_mask(far | thin)
-    # Drop little floating scraps.
-    tri_cluster, cluster_n, _ = mesh.cluster_connected_triangles()
-    tri_cluster = np.asarray(tri_cluster)
-    cluster_n = np.asarray(cluster_n)
-    keep_min = max(200, int(0.002 * len(tri_cluster)))
-    mesh.remove_triangles_by_mask(cluster_n[tri_cluster] < keep_min)
-    mesh.remove_unreferenced_vertices()
-    log(f"after trimming: {len(mesh.triangles):,} triangles")
+    boxes = split_into_boxes(pts, CHUNK_POINTS)
+    margin = max(12 * spacing, 0.15)   # neighbours' points used so chunk edges are solid
+    fill = max(8 * spacing, 0.08)      # scan holes narrower than ~2x this get filled
+    overlap = 1.5 * spacing            # chunks overlap a hair so no cracks show
+    log(f"{len(boxes)} chunks, margin {margin*100:.0f} cm, gap filling up to {fill*100:.0f} cm from data")
 
-    # TODO(LOD): one level of detail is fine for the prototype. For big caves,
-    # cut the mesh into chunks and make 2-3 detail levels per chunk so the game
-    # only draws full detail near the player.
-    if len(mesh.triangles) > target_tris:
-        t = time.time()
-        if len(mesh.triangles) > 8 * target_tris:
-            # Huge meshes: first a quick, even "snap to grid" pass down to ~6x the
-            # budget, then the careful quadric pass for the last step.
-            area = mesh.get_surface_area()
-            cell = math.sqrt(2 * area / (6 * target_tris))
-            mesh = mesh.simplify_vertex_clustering(voxel_size=cell)
-            mesh.remove_degenerate_triangles()
-            log(f"pre-shrunk to {len(mesh.triangles):,} triangles (grid {cell*100:.1f} cm)")
-        mesh = mesh.simplify_quadric_decimation(target_number_of_triangles=target_tris)
-        mesh.remove_degenerate_triangles()
+    chunks = []
+    stats = {"poisson": 0, "trimmed_area_pct": [], "lod0": 0, "all": 0}
+    t_all = time.time()
+    for k, (lo, hi, n_core) in enumerate(boxes):
+        sel = np.all((pts >= lo - margin) & (pts <= hi + margin), axis=1)
+        sub = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts[sel]))
+        sub.normals = o3d.utility.Vector3dVector(nrm[sel])
+        ext = float((hi - lo + 2 * margin).max())
+        depth = int(np.clip(math.ceil(math.log2(ext / spacing)), 6, 12))
+        mesh, dens = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(sub, depth=depth, n_threads=-1)
+        stats["poisson"] += len(mesh.triangles)
+        V = np.asarray(mesh.vertices)
+        outside = np.any((V < lo - overlap) | (V > hi + overlap), axis=1)
+        mesh.remove_vertices_by_mask(outside)
+        inside_area = mesh.get_surface_area()
+        V = np.asarray(mesh.vertices)
+        d, _ = cKDTree(pts[sel]).query(V, k=1, workers=-1)
+        mesh.remove_vertices_by_mask(d > fill)
+        if len(mesh.triangles) == 0:
+            continue
+        if inside_area > 0:
+            stats["trimmed_area_pct"].append((1 - mesh.get_surface_area() / inside_area) * 100)
+        tc, cn, _ = mesh.cluster_connected_triangles()
+        tc = np.asarray(tc); cn = np.asarray(cn)
+        mesh.remove_triangles_by_mask(cn[tc] < 40)        # only drop tiny floating crumbs
         mesh.remove_unreferenced_vertices()
-        log(f"simplified to {len(mesh.triangles):,} triangles ({time.time()-t:.0f} s)")
+        if len(mesh.triangles) == 0:
+            continue
+        mesh = mesh.filter_smooth_taubin(number_of_iterations=4)   # remove scanner "fuzz", keep shape
 
-    # Colour each vertex from the nearest real scan point (sharper than Poisson's blend).
-    _, nn = tree.query(np.asarray(mesh.vertices), k=1, workers=-1)
-    mesh.vertex_colors = o3d.utility.Vector3dVector(np.asarray(pcd.colors)[nn])
-    mesh.compute_vertex_normals()
-    return mesh, spacing
+        lods = []
+        cur = mesh
+        target = max(len(mesh.triangles) // 2, 100)   # Poisson oversamples ~2x; halve losslessly-ish
+        for li, share in enumerate(LOD_SHARES):
+            want = max(int(target * share), 60)
+            if want < len(cur.triangles):
+                cur = cur.simplify_quadric_decimation(want, float("inf"), 1000.0)   # borders protected
+                cur.remove_degenerate_triangles()
+                cur.remove_unreferenced_vertices()
+            cur.compute_vertex_normals()
+            Vl = np.asarray(cur.vertices)
+            _, nn = tree.query(Vl, k=1, workers=-1)
+            lods.append((Vl.copy(), np.asarray(cur.vertex_normals).copy(), cols[nn], np.asarray(cur.triangles).copy()))
+        stats["lod0"] += len(lods[0][3])
+        stats["all"] += sum(len(l[3]) for l in lods)
+        chunks.append({"name": f"c{k:03d}", "lo": lo, "hi": hi, "lods": lods})
+        if (k + 1) % 10 == 0 or k + 1 == len(boxes):
+            log(f"  chunk {k+1}/{len(boxes)}  ({time.time()-t_all:.0f} s, {stats['lod0']:,} full-detail triangles so far)")
+    tp = stats["trimmed_area_pct"]
+    log(f"Poisson made {stats['poisson']:,} triangles; areas with no scan data nearby removed: "
+        f"{np.mean(tp) if tp else 0:.1f}% of surface on average")
+    return chunks, spacing, stats
 
 
 # ---------------------------------------------------------------- step 4
@@ -592,6 +635,71 @@ def write_glb(path: Path, pos, nrm, col, tris):
         f.write(struct.pack("<III", 0x46546C67, 2, total))
         f.write(struct.pack("<II", len(js), 0x4E4F534A) + js)
         f.write(struct.pack("<II", len(bin_data), 0x004E4942) + bin_data)
+
+
+def write_glb_chunks(path: Path, chunks, up):
+    """
+    One .glb with a node per chunk per detail level, named c012_l0 / c012_l1 / c012_l2.
+    Each node sits at its chunk's centre (the game measures detail-switch distance from there).
+    """
+    blobs, views, accessors, meshes, nodes = [], [], [], [], []
+    offset = 0
+
+    def add(arr, target, ctype, typ, normalized=False, minmax=False):
+        nonlocal offset
+        b = arr.tobytes()
+        views.append({"buffer": 0, "byteOffset": offset, "byteLength": len(b), "target": target})
+        pad = (4 - len(b) % 4) % 4
+        blobs.append(b + b"\0" * pad)
+        offset += len(b) + pad
+        acc = {"bufferView": len(views) - 1, "componentType": ctype, "count": len(arr), "type": typ}
+        if normalized:
+            acc["normalized"] = True
+        if minmax:
+            acc["min"] = arr.min(0).tolist(); acc["max"] = arr.max(0).tolist()
+        accessors.append(acc)
+        return len(accessors) - 1
+
+    ranges = {}
+    for ch in chunks:
+        centre = to_game_axes(((ch["lo"] + ch["hi"]) / 2)[None], up)[0]
+        diag = float(np.linalg.norm(ch["hi"] - ch["lo"]))
+        r0 = 0.75 * diag + 4.0           # full detail while within ~1 chunk
+        r1 = 2.5 * r0                     # quarter detail out to here, then sixteenth
+        ranges[ch["name"]] = [round(r0, 2), round(r1, 2)]
+        for li, (V, N, C, T) in enumerate(ch["lods"]):
+            pos = (to_game_axes(V, up) - centre).astype(np.float32)
+            nrm = to_game_axes(N, up).astype(np.float32)
+            rgba = np.empty((len(C), 4), np.uint8)
+            rgba[:, :3] = np.clip(np.round(srgb_to_linear(C) * 255), 0, 255)
+            rgba[:, 3] = 255
+            idx = T.astype(np.uint32).ravel()
+            prim = {"attributes": {"POSITION": add(pos, 34962, 5126, "VEC3", minmax=True),
+                                   "NORMAL": add(nrm, 34962, 5126, "VEC3"),
+                                   "COLOR_0": add(rgba, 34962, 5121, "VEC4", normalized=True)},
+                    "indices": add(idx, 34963, 5125, "SCALAR"), "material": 0, "mode": 4}
+            meshes.append({"name": f"{ch['name']}_l{li}", "primitives": [prim]})
+            nodes.append({"mesh": len(meshes) - 1, "name": f"{ch['name']}_l{li}",
+                          "translation": [float(x) for x in centre]})
+    bin_data = b"".join(blobs)
+    gltf = {
+        "asset": {"version": "2.0", "generator": "CaveGame process_cave.py (chunked)"},
+        "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}],
+        "nodes": nodes, "meshes": meshes,
+        "materials": [{"name": "CaveRock", "doubleSided": True,
+                       "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1],
+                                                "metallicFactor": 0.0, "roughnessFactor": 1.0}}],
+        "buffers": [{"byteLength": len(bin_data)}],
+        "bufferViews": views, "accessors": accessors,
+    }
+    js = json.dumps(gltf, separators=(",", ":")).encode()
+    js += b" " * ((4 - len(js) % 4) % 4)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bin_data)))
+        f.write(struct.pack("<II", len(js), 0x4E4F534A) + js)
+        f.write(struct.pack("<II", len(bin_data), 0x004E4942))
+        f.write(bin_data)
+    return ranges
 
 
 def run_gltfpack(gltfpack: Path, src: Path, dst: Path, mode: str):
@@ -708,11 +816,7 @@ def main():
     ap.add_argument("--source-url", default="", help="where the scan came from")
     ap.add_argument("--up", choices=["z", "y"], default="z", help="which axis is up in the scan (usually z)")
     ap.add_argument("--voxel", type=float, default=None, help="thinning size in metres (default: automatic)")
-    ap.add_argument("--triangles", type=int, default=300_000, help="triangle budget for the game model")
     ap.add_argument("--caves-root", type=Path, default=DEFAULT_CAVES_ROOT)
-    ap.add_argument("--gltfpack", type=Path, default=DEFAULT_GLTFPACK)
-    ap.add_argument("--pack", choices=["plain", "quantize"], default="plain",
-                    help="gltfpack mode; keep 'plain' for Godot 4.8")
     ap.add_argument("--reuse-master", action="store_true",
                     help="skip cleaning and start from the saved master cloud (for re-runs)")
     a = ap.parse_args()
@@ -723,22 +827,21 @@ def main():
 
     raw = prepare_input(copy_raw(a.input, cave_dir))
     xyz, rgb, info = pdal_clean(raw, cave_dir / "master" / "cave.copc.laz", a.voxel, a.reuse_master)
-    mesh, spacing = build_mesh(xyz, rgb, a.triangles)
+    chunks, spacing, stats = build_chunks(xyz, rgb)
+    del xyz, rgb
 
-    gv = to_game_axes(np.asarray(mesh.vertices), a.up)
-    gn = to_game_axes(np.asarray(mesh.vertex_normals), a.up)
-    gc = np.asarray(mesh.vertex_colors)
-    tris = np.asarray(mesh.triangles)
-
-    unpacked = cave_dir / "game" / "cave.unpacked.glb"
     final = cave_dir / "game" / "cave.glb"
-    write_glb(unpacked, gv, gn, gc, tris)
-    run_gltfpack(a.gltfpack, unpacked, final, a.pack)
-    unpacked.unlink()
-    log(f"game model: {final} ({final.stat().st_size/1e6:.1f} MB)")
+    ranges = write_glb_chunks(final, chunks, a.up)
+    log(f"game model: {final} ({final.stat().st_size/1e6:.1f} MB, {len(chunks)} chunks, "
+        f"{stats['lod0']:,} full-detail triangles)")
 
+    # A light whole-cave mesh (quarter detail) for the thumbnail and choosing the start spot.
+    vs, cs, ts, base = [], [], [], 0
+    for ch in chunks:
+        V, N, C, T = ch["lods"][1]
+        vs.append(to_game_axes(V, a.up)); cs.append(C); ts.append(T + base); base += len(V)
+    gv, gc, tris = np.vstack(vs), np.vstack(cs), np.vstack(ts)
     make_thumbnail(cave_dir / "thumb.png", gv, gc, tris)
-
     game_mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(gv), o3d.utility.Vector3iVector(tris))
     game_mesh.compute_vertex_normals()
     start, look = find_start(game_mesh)
@@ -751,7 +854,10 @@ def main():
         "source_url": a.source_url,
         "point_count": info["raw_count"],
         "master_point_count": info["master_count"],
-        "triangle_count": int(len(tris)),
+        "triangle_count": int(stats["lod0"]),            # full detail, whole cave
+        "triangle_count_all_lods": int(stats["all"]),
+        "chunk_count": len(chunks),
+        "lod_ranges": ranges,                            # per chunk: [full-detail until, quarter until] metres
         "download_bytes": final.stat().st_size,
         "processed_date": datetime.date.today().isoformat(),
         "model": "game/cave.glb",
@@ -765,7 +871,7 @@ def main():
         "bounds_min": gv.min(0).tolist(),
         "bounds_max": gv.max(0).tolist(),
         "pipeline": {"voxel_m": info["voxel"], "mesh_spacing_m": spacing,
-                     "colour": info["colour_source"], "up_axis": a.up, "gltfpack": a.pack,
+                     "colour": info["colour_source"], "up_axis": a.up,
                      "seconds": round(time.time() - t0)},
     }
     (cave_dir / "cave.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
