@@ -3,14 +3,14 @@
 ## Beta (in progress)
 
 - [x] Finish Peristerionas rebuild (chunked, 3 detail levels, under 1 GB)
-- [x] Rebuild all 7 caves in chunks with 3 detail levels (Elaphes getting a lighter rebuild for fewer triangles per frame)
+- [x] Rebuild all 7 caves in chunks with 3 detail levels (Elaphes rebuilt lighter: 577 MB, 16.7M triangles)
 - [x] `.cave` single-file pack format (`pipeline/package_cave.py`)
-- [ ] Public catalog and release downloads for the 7 openly licensed beta caves (`caves-v1` release + `catalog/catalog.json`)
+- [x] Public catalog and release downloads for the 7 openly licensed beta caves (`caves-v1` release + `catalog/catalog.json`)
 - [x] Menu downloads with progress bar, cancel, sha256 check, cache, update, delete
 - [x] Open a `.cave` file directly: button, drag-and-drop, Documents drop-in folder, fully offline
 - [x] Open a `.cave` passed on the command line ("Open with", future file association)
-- [ ] Windows beta build without caves, pre-release `v0.1.0-beta`
-- [ ] Push code to github.com/triodit/Cave-Explorer (MIT for code, caves keep their own licences)
+- [x] Windows beta build without caves, pre-release `v0.1.0-beta`
+- [x] Push code to github.com/triodit/Cave-Explorer (MIT for code, caves keep their own licences)
 - [ ] Double-click file association for `.cave` (needs an installer; for now use "Open with")
 
 ## Privacy and caving groups
@@ -40,5 +40,5 @@
 - [ ] Allow real north per cave when the owner supplies it
 - [ ] Optional hole filling for scan gaps
 - [ ] Qesem has no colour; the Greek caves are grey from intensity
-- [ ] Check triangle counts on a GTX 1650-class card (target 3-5M per frame; Elaphes ~6M before its lighter rebuild)
+- [ ] Check triangle counts on a real GTX 1650-class card (now 3-4.6M per frame in lit mode, up to 5.7M with the flashlight)
 - [ ] Optional: browser version, collision mode, guided tours or points of interest
