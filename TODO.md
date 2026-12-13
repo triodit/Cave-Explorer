@@ -1,0 +1,44 @@
+# Cave Explorer TODO
+
+## Beta (in progress)
+
+- [x] Finish Peristerionas rebuild (chunked, 3 detail levels, under 1 GB)
+- [x] Rebuild all 7 caves in chunks with 3 detail levels (Elaphes getting a lighter rebuild for fewer triangles per frame)
+- [x] `.cave` single-file pack format (`pipeline/package_cave.py`)
+- [ ] Public catalog and release downloads for the 7 openly licensed beta caves (`caves-v1` release + `catalog/catalog.json`)
+- [x] Menu downloads with progress bar, cancel, sha256 check, cache, update, delete
+- [x] Open a `.cave` file directly: button, drag-and-drop, Documents drop-in folder, fully offline
+- [x] Open a `.cave` passed on the command line ("Open with", future file association)
+- [ ] Windows beta build without caves, pre-release `v0.1.0-beta`
+- [ ] Push code to github.com/triodit/Cave-Explorer (MIT for code, caves keep their own licences)
+- [ ] Double-click file association for `.cave` (needs an installer; for now use "Open with")
+
+## Privacy and caving groups
+
+- [x] Optional per-cave password at conversion (`package_cave.py --password`; PBKDF2-SHA256 600k + AES-256-CBC + HMAC-SHA256, decrypted in memory only, "remember on this PC" off by default)
+  - Limit: anyone with the password can still extract the data.
+  - A forgotten password cannot be recovered: rebuild the pack from the raw scan.
+- [ ] One PRIVATE repo per caving group; group data is sacrosanct and never public
+- [ ] Keep raw scans forever (archive plus a second copy off this PC)
+- [ ] Strip location data (GPS, georeferenced coordinates, metadata) from packs by default
+  - Partly done: game models are recentred to 0,0,0 and cave.json stores no real-world offset. Still to check: master copies, SOURCE/credits text, thumbnails.
+- [ ] Trim or hide areas such as entrances on request
+- [x] Game reads a list of catalog sources (setting `cave_explorer/catalog_urls` + `user://catalog_sources.txt`)
+- [ ] Private catalogs per group (hosting and access, e.g. private repo release assets or a group drive)
+- [ ] Get the scan owner's written permission before anything goes public
+- [ ] Record per cave: owner, contact, licence or permission, what may be shared
+
+## Level making
+
+- [ ] Plain-language how-to guide (scanner export, pipeline, test, package)
+- [ ] Offer cave processing as a service to groups (intake, turnaround, delivery)
+- [ ] One-click pipeline wrapper for non-coders
+
+## Game polish
+
+- [ ] Store a good start point and direction per cave (some start facing a wall)
+- [ ] Allow real north per cave when the owner supplies it
+- [ ] Optional hole filling for scan gaps
+- [ ] Qesem has no colour; the Greek caves are grey from intensity
+- [ ] Check triangle counts on a GTX 1650-class card (target 3-5M per frame; Elaphes ~6M before its lighter rebuild)
+- [ ] Optional: browser version, collision mode, guided tours or points of interest

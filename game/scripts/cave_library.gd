@@ -14,7 +14,7 @@ static func search_folders() -> PackedStringArray:
 	if not OS.has_feature("editor") and DirAccess.dir_exists_absolute(next_to_exe):
 		folders.append(next_to_exe)
 	var configured: String = ProjectSettings.get_setting("cave_explorer/caves_folder", "")
-	if configured != "":
+	if configured != "" and CaveStore.use_dev_caves():
 		folders.append(configured)
 	return folders
 

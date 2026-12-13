@@ -6,6 +6,12 @@ extends Node
 ##   --screenshot-menu=FILE.png   save a picture of the menu, then quit
 ##   --screenshot-cave=ID:FILE.png  open cave ID, save a picture, then quit
 ##   --shot=ID:FILE.png [--pose=x,y,z,lx,ly,lz] [--flashlight]   one clean picture (no HUD) from a fixed camera
+##   --test-download=ID,ID    with --catalog=URL: download each cave through the menu's
+##                                download system, check it, open it, print timings, then quit
+##   --test-unlock=FILE.cave:PASSWORD   open a password-protected .cave and unlock it
+##   --test-open=FILE.cave       open a .cave file the way a player would, load it, then quit
+##   (A .cave path given as a normal argument, e.g. "Open with" or a file association,
+##    is opened and played straight away.)
 ##   --test-run=ID:FOLDER         open cave ID, try both flight modes and both lighting modes,
 ##                                save screenshots and print frame rates, then quit
 
@@ -13,13 +19,31 @@ const MenuScript := preload("res://scripts/menu.gd")
 const CaveViewScript := preload("res://scripts/cave_view.gd")
 
 var current: Node
+var store: CaveStore
 
 
 func _ready() -> void:
+	store = CaveStore.new()
+	store.name = "CaveStore"
+	add_child(store)
+	for arg in OS.get_cmdline_args():
+		if arg.get_extension().to_lower() == "cave" and not arg.begins_with("--"):
+			_show_menu()
+			_open_and_play(arg)
+			return
 	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--test-unlock="):
+			_test_unlock(arg.trim_prefix("--test-unlock="))
+			return
+		if arg.begins_with("--test-open="):
+			_test_open(arg.trim_prefix("--test-open="))
+			return
+		if arg.begins_with("--test-download="):
+			_test_download(arg.trim_prefix("--test-download=").split(","))
+			return
 		if arg.begins_with("--screenshot-menu="):
 			_show_menu()
-			_screenshot_then_quit(arg.trim_prefix("--screenshot-menu="), 1.0)
+			_screenshot_then_quit(arg.trim_prefix("--screenshot-menu="), 3.0)
 			return
 		if arg.begins_with("--shot="):
 			var spec3 := arg.trim_prefix("--shot=")
@@ -62,6 +86,7 @@ func _show_menu() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var menu := Control.new()
 	menu.set_script(MenuScript)
+	menu.store = store
 	menu.cave_chosen.connect(_open_cave)
 	current = menu
 	add_child(menu)
@@ -180,4 +205,88 @@ func _single_shot(cave: Dictionary, file: String) -> void:
 	var vram := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
 	print("triangles drawn: %d   video memory: %.0f MB" % [info, vram / 1e6])
 	await _save(file)
+	get_tree().quit(0)
+
+
+# ---- download test ---------------------------------------------------------
+
+func _test_download(ids: PackedStringArray) -> void:
+	store.refresh_catalog()
+	await store.catalog_changed
+	print("catalog: %s, %d caves %s" % [store.catalog_status, store.catalog.size(), store.catalog_error])
+	for e in store.caves():
+		print("  %-16s %s" % [e["id"], e["state"]])
+	for id in ids:
+		store.delete_download(id)
+		var t0 := Time.get_ticks_msec()
+		store.download(id)
+		var last := ""
+		while store.job(id).size() > 0 and store.job(id).get("state") != "failed":
+			var j := store.job(id)
+			var line := "%s %s %d/%d" % [id, j["state"], int(j["done"]) >> 20, int(j["total"]) >> 20]
+			if j["state"] != last:
+				print("  ", line, " MB" if j["state"] == "downloading" else "")
+				last = j["state"]
+			await _wait(0.25)
+		if store.job(id).get("state") == "failed":
+			print("FAILED %s: %s" % [id, store.job(id)["error"]])
+			get_tree().quit(1)
+			return
+		var info := store.installed_info(id)
+		print("%s installed v%s in %.1f s -> %s" % [id, info.get("version", "?"), (Time.get_ticks_msec() - t0) / 1000.0, info.get("folder", "")])
+		var t1 := Time.get_ticks_msec()
+		var view := _open_cave(info)
+		await view.loaded
+		print("%s loaded in %.1f s" % [id, (Time.get_ticks_msec() - t1) / 1000.0])
+		await _wait(1.0)
+		_show_menu()
+		await _wait(0.5)
+	for e in store.caves():
+		print("  %-16s %s" % [e["id"], e["state"]])
+	get_tree().quit(0)
+
+
+# ---- .cave files -------------------------------------------------------------
+
+func _open_and_play(path: String) -> void:
+	store.import_file(path)
+	var r: Array = await store.import_finished
+	if r[1] == "" and current and current.get_script() == MenuScript:
+		_open_cave(store.installed_info(r[0]))
+
+
+func _test_open(path: String) -> void:
+	var t0 := Time.get_ticks_msec()
+	store.import_file(path)
+	var r: Array = await store.import_finished
+	print("open %s -> id '%s' error '%s' in %.1f s" % [path.get_file(), r[0], r[1], (Time.get_ticks_msec() - t0) / 1000.0])
+	if r[1] != "":
+		get_tree().quit(2)
+		return
+	var view := _open_cave(store.installed_info(r[0]))
+	await view.loaded
+	print("%s loaded, state in menu: %s" % [r[0], store.caves().filter(func(e): return e["id"] == r[0])[0]["state"]])
+	get_tree().quit(0)
+
+
+func _test_unlock(spec: String) -> void:
+	var file := spec.left(spec.rfind(":"))
+	var pw := spec.substr(spec.rfind(":") + 1)
+	store.import_file(file)
+	var r: Array = await store.import_finished
+	print("open %s -> id '%s' error '%s'" % [file.get_file(), r[0], r[1]])
+	if r[1] != "":
+		get_tree().quit(2)
+		return
+	print("locked: %s  stored files: %s" % [store.is_locked(r[0]), DirAccess.get_files_at(CaveStore.USER_CAVES.path_join(r[0]))])
+	var t0 := Time.get_ticks_msec()
+	store.unlock(r[0], pw, false)
+	var u: Array = await store.unlocked
+	print("unlock with '%s': error '%s' in %.1f s" % [pw, u[2], (Time.get_ticks_msec() - t0) / 1000.0])
+	if u[2] != "":
+		get_tree().quit(3)
+		return
+	var view := _open_cave(u[1])
+	await view.loaded
+	print("%s loaded from memory; files on disk: %s" % [r[0], DirAccess.get_files_at(CaveStore.USER_CAVES.path_join(r[0]))])
 	get_tree().quit(0)

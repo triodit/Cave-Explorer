@@ -68,3 +68,30 @@ on the cave's menu card. If the cave comes out lying on its side, run it again w
 - The thumbnail is a shaded top-down map, not a view from inside.
 - Cleaning a 300+ million point scan takes about 20 minutes, mostly reading the LAZ file on one CPU core.
 - Scans without colour (XYZ only) come out plain grey; scans with only intensity get a grey from the intensity.
+
+## Sharing caves: .cave files and the catalog
+
+Each cave becomes one `.cave` file (a zip with `cave.json`, the model, the thumbnail and
+`CREDITS.txt`; never raw or master data):
+
+    D:\CaveGame\tools\envs\cave\python.exe package_cave.py mescla joint-mitnor     (or --all)
+
+Files go to `dist\caves\`. Players open them with **Open cave file...**, by drag-and-drop, or
+by putting them in `Documents\Cave Explorer\caves`. Bump `"version"` in a cave's `cave.json`
+when you rebuild it so players see "Update available".
+
+**Password protection** (optional): add `--password`. You are asked for the password (or set the
+`CAVE_PASSWORD` environment variable). Add `--public-thumbnail` to still show the picture before
+unlocking. The game asks for the password and decrypts the cave in memory only. A forgotten
+password cannot be recovered: package the cave again from its folder.
+
+**Catalog** (the list the game downloads from):
+
+    D:\CaveGame\tools\envs\cave\python.exe make_catalog.py
+
+writes `dist\catalog.json` with download links under `base_url` from `release.json`.
+For the public beta: upload `dist\caves\*.cave` and `*-thumb.png` to the `caves-v1` GitHub release
+and commit `dist\catalog.json` as `catalog\catalog.json`.
+For local testing: `python -m http.server 8765` in `dist\` and
+`make_catalog.py --base-url http://127.0.0.1:8765/caves/`, then start the game with
+`-- --catalog=http://127.0.0.1:8765/catalog.json`.

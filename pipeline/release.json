@@ -1,0 +1,4 @@
+{
+  "base_url": "https://github.com/triodit/Cave-Explorer/releases/download/caves-v1/",
+  "catalog_note": "Where the .cave files and thumbnails are uploaded (GitHub release caves-v1). The catalog itself is committed as catalog/catalog.json."
+}

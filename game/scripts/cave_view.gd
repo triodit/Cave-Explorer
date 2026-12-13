@@ -133,7 +133,13 @@ func set_lit(on: bool) -> void:
 func _read_gltf(path: String) -> Array:
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
-	var err := doc.append_from_file(path, state)
+	var err: int
+	if cave.has("_model_bytes"):
+		# Password-protected cave: the model was decrypted in memory and never touches the disk.
+		err = doc.append_from_buffer(cave["_model_bytes"], "", state)
+		cave.erase("_model_bytes")
+	else:
+		err = doc.append_from_file(path, state)
 	call_deferred("_on_gltf_read")
 	return [err, doc, state, path]
 
@@ -209,10 +215,10 @@ func _apply_lod_ranges(root: Node) -> void:
 ## The pipeline's switch distances (0.75 x chunk size + 4 m) keep full detail
 ## a long way out, which draws 10M+ triangles in the biggest caves. Pull them in
 ## so full detail ends just past the far side of the chunk you are in.
-const LOD_NEAR_FACTOR := 0.45
+const LOD_NEAR_FACTOR := 0.38
 func _tighten(r: Array) -> Array:
 	var chunk_diag := maxf((float(r[0]) - 4.0) / 0.75, 1.0)
-	var near := chunk_diag * LOD_NEAR_FACTOR + 1.5
+	var near := chunk_diag * LOD_NEAR_FACTOR + 1.0
 	return [near, near * 2.2]
 
 

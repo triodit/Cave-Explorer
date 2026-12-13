@@ -807,6 +807,7 @@ def find_start(mesh_game: o3d.geometry.TriangleMesh):
 
 
 def main():
+    global MESH_POINT_BUDGET
     ap = argparse.ArgumentParser(description="Turn a raw cave scan into a game-ready cave.")
     ap.add_argument("input", type=Path, help="scan file: .las .laz .e57 .ply, a mesh (.glb .obj .stl), or text (.txt .xyz .pts)")
     ap.add_argument("--id", required=True, help="short folder name, e.g. mescla")
@@ -817,9 +818,13 @@ def main():
     ap.add_argument("--up", choices=["z", "y"], default="z", help="which axis is up in the scan (usually z)")
     ap.add_argument("--voxel", type=float, default=None, help="thinning size in metres (default: automatic)")
     ap.add_argument("--caves-root", type=Path, default=DEFAULT_CAVES_ROOT)
+    ap.add_argument("--point-budget", type=int, default=None,
+                    help="max points to surface (default %d). Lower = smaller file, fewer triangles to draw" % MESH_POINT_BUDGET)
     ap.add_argument("--reuse-master", action="store_true",
                     help="skip cleaning and start from the saved master cloud (for re-runs)")
     a = ap.parse_args()
+    if a.point_budget:
+        MESH_POINT_BUDGET = a.point_budget
 
     t0 = time.time()
     cave_dir = a.caves_root / a.id

@@ -15,3 +15,21 @@
 raw/
 master/
 caves/
+
+# Built and packaged output (cave packs are release assets, never committed)
+dist/
+build/
+*.cave
+*.cave.part
+*.zip
+*.tpz
+*.pck
+*.exe
+*.glb
+*.gltf
+# Godot export credentials
+.godot/export_credentials.cfg
+
+# Python
+__pycache__/
+*.pyc

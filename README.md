@@ -1,24 +1,111 @@
-# Cave Game
+# Cave Explorer
 
-Cave Game: Godot game and processing pipeline for lidar cave scans
+**Fly through real lidar scans of caves, right on your PC.**
 
-- `pipeline/` turns raw cave scans into small game-ready caves. See `pipeline/README.md`.
-- `game/` is the Godot 4.8 game "Cave Explorer": pick a cave from the menu, then free-fly through it.
+![The cave menu](docs/images/menu.jpg)
 
-## Play
+![Inside Joint Mitnor Cave, lit mode](docs/images/joint-mitnor-lit.jpg)
 
-Double-click `Play Cave Explorer.bat` (or the "Cave Explorer" desktop shortcut).
+## Download the beta
 
-Controls: mouse to look, W A S D to move, Space up, Ctrl/C down, Shift faster,
-mouse wheel changes speed. F switches flight mode (upright / starfighter, where Q/E roll),
-G switches lighting (lit / flashlight), H hides the HUD, Esc for the menu.
+**[Cave Explorer v0.1.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.1.0-beta)**
 
-The game uses Godot's Compatibility (OpenGL 3.3) renderer so it runs on modest graphics cards.
+Unzip it anywhere and run `CaveExplorer.exe`. The game itself is small: you download only
+the caves you want, from inside the game.
 
-## Edit the game
+- Windows 10 or 11, 64-bit
+- A basic dedicated graphics card (integrated graphics may struggle with the big caves)
+- Some caves are big downloads (from 5 MB up to about 600 MB)
 
-Open Godot 4.8 (desktop shortcut "Godot"), choose Import, and pick `D:\CaveGame\repo\game\project.godot`.
+This is a beta. Expect rough edges, and please tell us what you find (see "Get in touch" below).
 
-Processed caves are read from `D:\CaveGame\caves` (setting `cave_explorer/caves_folder` in
-`project.godot`). An exported game also looks in a `caves` folder next to its `.exe`.
-Scan data is never stored in git.
+## What you can do
+
+- **Pick a cave** from the menu and download it with one click. A progress bar shows how far along
+  it is, and you can cancel or delete it later.
+- **Free-fly** through the cave in two flight modes:
+  - **Upright**: you stay level, like walking with a jetpack.
+  - **Starfighter**: full freedom, roll with Q and E.
+- **Lit or Flashlight** (G key):
+  - **Lit**: the whole cave is evenly lit in its real scan colours.
+  - **Flashlight**: dark cave and your headlamp.
+- **Compass and horizon** on screen so you always know which way is up and north.
+- **Open `.cave` files** that someone shared with you: use the **Open cave file...** button, drag
+  the file onto the window, or drop it in `Documents\Cave Explorer\caves`.
+- **Play offline**: once a cave is on your PC it needs no internet. Caves opened from files
+  are never uploaded or reported anywhere.
+
+## For caving groups
+
+Have lidar scans of your cave? We can turn them into a private cave you can explore in the game.
+
+- **Your data stays private.** Each group gets its own private repository; nothing goes public
+  without your written permission.
+- **Raw scans are kept forever** (archived, with a second copy).
+- **Optional password per cave.** Only people you give the password to can open it.
+- **Location data is stripped.** Packs contain no GPS or map coordinates.
+- **Entrances or sensitive areas can be trimmed or hidden** on request.
+- **Share it your way.** A cave is a single `.cave` file: email it, put it on a USB stick or a
+  group drive. It works without the internet.
+
+A password keeps casual viewers out; it is not a vault. Anyone who has the password could, with
+effort, copy the cave.
+
+**Get in touch:** open an [issue](https://github.com/triodit/Cave-Explorer/issues) or email (Sarah to add).
+
+## Make your own cave levels
+
+The tools that turn a raw scan into a cave are in [`pipeline/`](pipeline/README.md). A full
+plain-language how-to (scanner export, processing, testing, packaging) is coming; see
+[TODO.md](TODO.md) for what is planned.
+
+## Beta caves and credits
+
+These caves come from scans their authors published under open licences. Thank you!
+
+| Cave | Scan by | Licence | Source |
+|---|---|---|---|
+| Creux des Élaphes (France) | EDYTEM / USMB / CNRS (S. Jaillet), via LIRIS | [Etalab Open Licence 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) | [LIRIS dataset](https://dataset-dl.liris.cnrs.fr/elaphes-cave/) |
+| Indian Cave (Utah, USA) | Hutchings Museum Institute | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [Zenodo](https://doi.org/10.5281/zenodo.10286743) |
+| Joint Mitnor Cave (Devon, UK) | D. McFarlane, G. van Rentergem, J. Lundberg | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | [Dryad](https://doi.org/10.5061/dryad.1jwstqjt7) |
+| Megalo Kovoulu (Greece) | Bahadır Seçen, Jacek Szczygieł | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [Zenodo](https://doi.org/10.5281/zenodo.24396546) |
+| Mescla Cave passage | Jacek Szczygieł | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [Zenodo](https://doi.org/10.5281/zenodo.15077190) |
+| Peristerionas (Greece) | Bahadır Seçen, Jacek Szczygieł | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [Zenodo](https://doi.org/10.5281/zenodo.24396546) |
+| Qesem Cave (Israel) | T. Uthmeier, A. Gopher, R. Barkai, D. Hoffmeister | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [Zenodo](https://doi.org/10.5281/zenodo.7795959) |
+
+The game versions were made by thinning, meshing and simplifying the original scans. Each cave's
+credits and licence are also on its menu card and in `CREDITS.txt` inside its `.cave` file.
+
+## Controls
+
+| Key | What it does |
+|---|---|
+| Mouse | Look around |
+| W A S D | Move forward, left, back, right |
+| Space | Up |
+| Ctrl or C | Down |
+| Shift | Faster |
+| Mouse wheel | Change speed |
+| Q / E | Roll (Starfighter mode) |
+| F | Switch flight mode (Upright / Starfighter) |
+| G | Switch lighting (Lit / Flashlight) |
+| H | Hide the on-screen display |
+| Esc | Pause menu (back to the cave list, quit) |
+
+## Licence
+
+- **Code** (game and pipeline): [MIT](LICENSE). Use it, change it, make a better version.
+- **Cave data is not covered by the MIT licence.** Each cave keeps the licence of its scan:
+  see the table above, the menu card and `CREDITS.txt` in each `.cave` file.
+  Private caves made for caving groups are never published here.
+
+## For developers
+
+- `pipeline/`: Python (PDAL, Open3D) that turns a raw scan into a game cave: clean, mesh in chunks,
+  3 detail levels, colour, thumbnail. `package_cave.py` makes `.cave` files (optionally
+  password protected) and `make_catalog.py` writes the cave list the game downloads.
+  See [pipeline/README.md](pipeline/README.md).
+- `game/`: Godot 4.8 project (Compatibility renderer). Open `game/project.godot` in Godot 4.8.
+  The public cave list is `catalog/catalog.json`; more lists can be added in the
+  `cave_explorer/catalog_urls` setting. Private group catalogs are a planned feature.
+- Scan data, cave packs and builds are never committed (see `.gitignore`).
