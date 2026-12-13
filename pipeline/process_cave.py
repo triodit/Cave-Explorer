@@ -441,6 +441,10 @@ def main():
         "thumbnail": "thumb.png",
         "start_position": start,
         "start_look": look,
+        # Scans here have no real-world orientation, so the compass treats the
+        # scan's +Y as north (that is game -Z). Change this once scans are georeferenced.
+        "north_reference": "assumed: scan +Y = north (game -Z); not georeferenced" if a.up == "z"
+                           else "assumed: game -Z = north; not georeferenced",
         "bounds_min": gv.min(0).tolist(),
         "bounds_max": gv.max(0).tolist(),
         "pipeline": {"voxel_m": info["voxel"], "mesh_spacing_m": spacing,
