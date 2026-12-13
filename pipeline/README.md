@@ -13,7 +13,9 @@ The script runs in the "cave" Python environment:
 ## Adding a new cave (one command)
 
 1. Put the scan somewhere, for example `D:\CaveGame\caves\_incoming\my-cave\scan.laz`.
-   Works with `.las`, `.laz`, `.e57` and `.ply`.
+   Works with point clouds (`.las`, `.laz`, `.e57`, `.ply`), text point files (`.txt`, `.xyz`, `.pts`,
+   columns x y z [intensity] [r g b]) and finished meshes (`.glb`/`.gltf` with textures, `.obj`, `.stl`;
+   points are scattered over the surface first).
    Put a `SOURCE.txt` next to it saying who made it and the licence (it gets copied along).
 2. Open PowerShell and run (one line):
 
@@ -51,7 +53,8 @@ on the cave's menu card. If the cave comes out lying on its side, run it again w
 |---|---|
 | `--triangles 300000` | triangle budget for the model. More = more detail, bigger file |
 | `--voxel 0.02` | thinning size in metres (default picks 1–2 cm based on scan size) |
-| `--up y` | use when the scan has Y pointing up instead of Z |
+| `--up y` | use when the scan has Y pointing up instead of Z (glTF meshes are always Y-up). Tip: the up axis is usually the one with the smallest range in `pdal info --summary` |
+| `--reuse-master` | skip the slow cleaning step and rebuild from `master\cave.copc.laz` (minutes instead of tens of minutes on big scans) |
 | `--caves-root PATH` | where caves are written (default `D:\CaveGame\caves`) |
 
 ## Known limits (prototype)
@@ -60,4 +63,6 @@ on the cave's menu card. If the cave comes out lying on its side, run it again w
   into chunks with 2–3 detail levels each (TODO in the script).
 - gltfpack runs in plain mode. Godot 4.8 cannot load quantized (`KHR_mesh_quantization`) or
   meshopt-compressed files at runtime (tested), so models are about 25 bytes per triangle.
-- The thumbnail is a top-down view, not a view from inside.
+- The thumbnail is a shaded top-down map, not a view from inside.
+- Cleaning a 300+ million point scan takes about 20 minutes, mostly reading the LAZ file on one CPU core.
+- Scans without colour (XYZ only) come out plain grey; scans with only intensity get a grey from the intensity.

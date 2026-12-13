@@ -325,7 +325,17 @@ def pick_voxel(point_count):
 def colours_from(arr):
     """Colour: real RGB if the scanner recorded it, otherwise intensity as grey."""
     names = arr.dtype.names
-    if all(n in names for n in ("Red", "Green", "Blue")) and arr["Red"].max() > 0:
+    has_rgb = all(n in names for n in ("Red", "Green", "Blue")) and arr["Red"].max() > 0
+    if has_rgb:
+        # Some exports paint each scan station one flat "false colour" instead of
+        # real photo colour. Real colour has thousands of different values.
+        idx = np.random.default_rng(0).choice(len(arr), min(500_000, len(arr)), replace=False)
+        packed = (arr["Red"][idx].astype(np.int64) << 32) | (arr["Green"][idx].astype(np.int64) << 16) | arr["Blue"][idx]
+        n_colours = len(np.unique(packed))
+        if n_colours < 256:
+            log(f"RGB has only {n_colours} different colours: looks like per-scan false colour, ignoring it")
+            has_rgb = False
+    if has_rgb:
         rgb = np.column_stack([arr["Red"], arr["Green"], arr["Blue"]]).astype(np.float64)
         rgb /= 65535.0 if rgb.max() > 255 else 255.0
         return rgb, "rgb"

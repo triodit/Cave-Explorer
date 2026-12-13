@@ -78,7 +78,7 @@ func _fit_window() -> void:
 
 func _make_card(cave: Dictionary) -> Control:
 	var card := Button.new()
-	card.custom_minimum_size = Vector2(540, 470)
+	card.custom_minimum_size = Vector2(440, 450)
 	card.focus_mode = Control.FOCUS_ALL
 	card.add_theme_stylebox_override("normal", _box(CARD))
 	card.add_theme_stylebox_override("hover", _box(CARD_HOVER))
@@ -94,7 +94,7 @@ func _make_card(cave: Dictionary) -> Control:
 	card.add_child(inner)
 
 	var pic := TextureRect.new()
-	pic.custom_minimum_size = Vector2(508, 318)
+	pic.custom_minimum_size = Vector2(408, 255)
 	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -104,17 +104,19 @@ func _make_card(cave: Dictionary) -> Control:
 		pic.texture = ImageTexture.create_from_image(img)
 	inner.add_child(pic)
 
-	var name_label := _label(cave.get("name", cave.get("id", "?")), 32, Color.WHITE)
+	var name_label := _label(cave.get("name", cave.get("id", "?")), 26, Color.WHITE)
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	inner.add_child(name_label)
 
 	var credit := _label("Scan: %s  ·  %s" % [cave.get("credit", "unknown"), cave.get("license", "licence unknown")],
-		20, Color(0.80, 0.82, 0.86))
+		18, Color(0.80, 0.82, 0.86))
 	credit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	credit.max_lines_visible = 2
 	inner.add_child(credit)
 
 	var tris := int(cave.get("triangle_count", 0))
 	var size_text := "%s download  ·  %dk triangles" % [CaveLibrary.human_size(int(cave.get("download_bytes", 0))), tris / 1000]
-	inner.add_child(_label(size_text, 20, Color(0.62, 0.66, 0.72)))
+	inner.add_child(_label(size_text, 18, Color(0.62, 0.66, 0.72)))
 	return card
 
 
@@ -124,7 +126,7 @@ func _label(text: String, size: int, color: Color) -> Label:
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.custom_minimum_size.x = 508
+	l.custom_minimum_size.x = 408
 	return l
 
 
