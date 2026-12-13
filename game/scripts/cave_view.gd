@@ -192,7 +192,9 @@ func _apply_lod_ranges(root: Node) -> void:
 		var r := _tighten(ranges[parts[0]])
 		var level := int(parts[1])
 		var gi := mi as GeometryInstance3D
-		var margin := float(r[0]) * 0.05   # small overlap so levels don't flicker at the boundary
+		# No margins: with fade off, Godot uses margins as hysteresis, and a chunk could end up
+		# with no level shown at all (a black hole in the cave). Levels swap instantly instead.
+		var margin := 0.0
 		match level:
 			0:
 				gi.visibility_range_begin = 0.0
