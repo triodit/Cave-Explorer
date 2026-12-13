@@ -10,6 +10,7 @@ Run it from the "cave" Python environment, for example:
 
 What it makes, inside D:\\CaveGame\\caves\\<id>\\ :
     raw\\               an untouched copy of the scan you gave it
+                       (meshes and text files also get a converted .las here)
     master\\cave.copc.laz   cleaned, thinned point cloud (kept for later re-processing)
     game\\cave.glb      the small 3D model the game loads
     thumb.png          picture for the cave menu
@@ -71,6 +72,246 @@ def copy_raw(src: Path, cave_dir: Path):
     return dst
 
 
+# ---------------------------------------------------------------- step 1b
+POINT_FORMATS = {".las", ".laz", ".e57", ".copc"}
+MESH_FORMATS = {".glb", ".gltf", ".obj", ".stl", ".off"}
+TEXT_FORMATS = {".txt", ".xyz", ".pts", ".csv", ".asc"}
+
+
+def write_las(path: Path, xyz, rgb01=None, intensity=None):
+    """Save points (and colours 0..1, or intensity) as a LAS 1.4 file PDAL can read."""
+    import laspy
+    hdr = laspy.LasHeader(point_format=7 if rgb01 is not None else 6, version="1.4")
+    hdr.offsets = xyz.min(0)
+    hdr.scales = [0.0001] * 3
+    las = laspy.LasData(hdr)
+    las.x, las.y, las.z = xyz[:, 0], xyz[:, 1], xyz[:, 2]
+    if rgb01 is not None:
+        c = (np.clip(rgb01, 0, 1) * 65535).astype(np.uint16)
+        las.red, las.green, las.blue = c[:, 0], c[:, 1], c[:, 2]
+    if intensity is not None:
+        las.intensity = intensity.astype(np.uint16)
+    las.write(str(path))
+
+
+def read_gltf(src: Path):
+    """
+    Small glTF/.glb reader for scan meshes (Open3D drops their textures).
+    Returns vertices (world space, node transforms applied), triangles,
+    per-vertex UVs (or None), per-triangle texture index, and the texture images.
+    """
+    import tempfile
+    data = src.read_bytes()
+    if data[:4] == b"glTF":
+        jlen = struct.unpack("<I", data[12:16])[0]
+        js = json.loads(data[20:20 + jlen])
+        blen = struct.unpack("<I", data[20 + jlen:24 + jlen])[0]
+        buffers = [data[28 + jlen:28 + jlen + blen]]
+    else:
+        js = json.loads(data)
+        buffers = [(src.parent / b["uri"]).read_bytes() for b in js["buffers"]]
+    if js.get("extensionsRequired"):
+        raise SystemExit(f"{src.name} needs glTF extensions we can't read: {js['extensionsRequired']}")
+    ctype = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+    ncomp = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+
+    def view_bytes(vi):
+        bv = js["bufferViews"][vi]
+        b = buffers[bv.get("buffer", 0)]
+        o = bv.get("byteOffset", 0)
+        return b[o:o + bv["byteLength"]], bv.get("byteStride")
+
+    def accessor(ai):
+        a = js["accessors"][ai]
+        dt = np.dtype(ctype[a["componentType"]]); k = ncomp[a["type"]]
+        raw, stride = view_bytes(a["bufferView"])
+        off = a.get("byteOffset", 0)
+        if stride and stride != dt.itemsize * k:
+            arr = np.ndarray((a["count"], k), dt, raw, off, (stride, dt.itemsize))
+        else:
+            arr = np.frombuffer(raw, dt, a["count"] * k, off).reshape(a["count"], k)
+        arr = arr.astype(np.float64)
+        if a.get("normalized"):
+            arr /= np.iinfo(dt).max
+        return arr
+
+    images = []
+    tmp = Path(tempfile.mkdtemp(prefix="cavetex_"))
+    for i, im in enumerate(js.get("images", [])):
+        if "bufferView" in im:
+            raw, _ = view_bytes(im["bufferView"])
+        else:
+            raw = (src.parent / im["uri"]).read_bytes()
+        f = tmp / f"img{i}.{'png' if raw[:4] == b'\x89PNG' else 'jpg'}"
+        f.write_bytes(raw)
+        images.append(np.asarray(o3d.io.read_image(str(f))))
+    shutil.rmtree(tmp, ignore_errors=True)
+
+    def node_matrix(n):
+        if "matrix" in n:
+            return np.array(n["matrix"], np.float64).reshape(4, 4).T
+        m = np.eye(4)
+        if "scale" in n: m = np.diag([*n["scale"], 1.0]) @ m
+        if "rotation" in n:
+            x, y, z, w = n["rotation"]
+            r = np.array([[1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)],
+                          [2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)],
+                          [2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)]])
+            rm = np.eye(4); rm[:3, :3] = r; m = rm @ m
+        if "translation" in n:
+            t = np.eye(4); t[:3, 3] = n["translation"]; m = t @ m
+        return m
+
+    Vs, Ts, UVs, Ms = [], [], [], []
+    count = 0
+    def walk(ni, parent):
+        nonlocal count
+        n = js["nodes"][ni]
+        m = parent @ node_matrix(n)
+        if "mesh" in n:
+            for prim in js["meshes"][n["mesh"]]["primitives"]:
+                if prim.get("mode", 4) != 4:
+                    continue
+                pos = accessor(prim["attributes"]["POSITION"])
+                pos = (np.c_[pos, np.ones(len(pos))] @ m.T)[:, :3]
+                idx = accessor(prim["indices"]).astype(np.int64).reshape(-1, 3) if "indices" in prim \
+                    else np.arange(len(pos)).reshape(-1, 3)
+                uv = accessor(prim["attributes"]["TEXCOORD_0"]) if "TEXCOORD_0" in prim["attributes"] else None
+                tex = -1
+                if "material" in prim:
+                    pbr = js["materials"][prim["material"]].get("pbrMetallicRoughness", {})
+                    if "baseColorTexture" in pbr and uv is not None:
+                        tex = js["textures"][pbr["baseColorTexture"]["index"]].get("source", -1)
+                Vs.append(pos); Ts.append(idx + count); count += len(pos)
+                UVs.append(uv if uv is not None else np.zeros((len(pos), 2)))
+                Ms.append(np.full(len(idx), tex))
+        for c in n.get("children", []):
+            walk(c, m)
+    scene = js["scenes"][js.get("scene", 0)]
+    for ni in scene["nodes"]:
+        walk(ni, np.eye(4))
+    return np.vstack(Vs), np.vstack(Ts), np.vstack(UVs), np.concatenate(Ms), images
+
+
+def mesh_to_points(src: Path):
+    """
+    Some scans are shared as finished meshes (e.g. phone scans). We scatter points
+    over the surface (about one per 8 mm, max 8 million), taking each point's colour
+    from the mesh texture or vertex colours, and then treat it like any other scan.
+    """
+    gltf = src.suffix.lower() in (".glb", ".gltf")
+    if gltf:
+        V, T, UVv, tri_tex, images = read_gltf(src)
+    else:
+        mesh = o3d.io.read_triangle_mesh(str(src), enable_post_processing=False)
+        V = np.asarray(mesh.vertices)
+        T = np.asarray(mesh.triangles)
+    if len(T) == 0:
+        raise SystemExit(f"{src} has no triangles")
+    a, b, c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    n = int(np.clip(area.sum() / 0.008 ** 2, 300_000, 8_000_000))
+    rng = np.random.default_rng(0)
+    tri = rng.choice(len(T), n, p=area / area.sum())
+    r1 = np.sqrt(rng.random(n))
+    r2 = rng.random(n)
+    w = np.column_stack([1 - r1, r1 * (1 - r2), r1 * r2])   # barycentric weights
+    pts = w[:, :1] * a[tri] + w[:, 1:2] * b[tri] + w[:, 2:] * c[tri]
+
+    rgb = None
+    colour_kind = "no colour"
+    if gltf and images and (tri_tex >= 0).any():
+        uv = (w[:, :, None] * UVv[T[tri]]).sum(1)
+        rgb = np.full((n, 3), 0.6)
+        for m, img in enumerate(images):
+            sel = tri_tex[tri] == m
+            if not sel.any() or img.size == 0:
+                continue
+            img = img[..., :3].astype(np.float64) / 255.0 if img.ndim == 3 else np.repeat(img[..., None], 3, 2) / 255.0
+            h, wd = img.shape[:2]
+            x = np.clip((uv[sel, 0] % 1.0) * (wd - 1), 0, wd - 1).astype(int)
+            y = np.clip((uv[sel, 1] % 1.0) * (h - 1), 0, h - 1).astype(int)
+            rgb[sel] = img[y, x]
+        colour_kind = "texture"
+    elif gltf:
+        pass
+    elif mesh.has_textures() and len(np.asarray(mesh.triangle_uvs)) == 3 * len(T):
+        uvs = np.asarray(mesh.triangle_uvs)
+        colour_kind = "texture"
+        uv = uvs.reshape(-1, 3, 2)[tri]
+        uv = (w[:, :, None] * uv).sum(1)
+        mats = np.asarray(mesh.triangle_material_ids)[tri] if mesh.has_triangle_material_ids() else np.zeros(n, int)
+        rgb = np.full((n, 3), 0.6)
+        for m, tex in enumerate(mesh.textures):
+            img = np.asarray(tex)
+            if img.size == 0:
+                continue
+            sel = mats == m
+            if not sel.any():
+                continue
+            img = img[..., :3].astype(np.float64) / (65535.0 if img.dtype == np.uint16 else 255.0)
+            h, wd = img.shape[:2]
+            x = np.clip((uv[sel, 0] % 1.0) * (wd - 1), 0, wd - 1).astype(int)
+            y = np.clip((1.0 - uv[sel, 1] % 1.0) * (h - 1), 0, h - 1).astype(int)   # OBJ: v=0 is the bottom
+            rgb[sel] = img[y, x]
+    elif mesh.has_vertex_colors():
+        C = np.asarray(mesh.vertex_colors)
+        rgb = w[:, :1] * C[T[tri, 0]] + w[:, 1:2] * C[T[tri, 1]] + w[:, 2:] * C[T[tri, 2]]
+        colour_kind = "vertex colours"
+    log(f"mesh {src.name}: {len(T):,} triangles, {area.sum():.0f} m2 -> {n:,} sample points ({colour_kind})")
+    return pts, rgb
+
+
+def text_to_points(src: Path):
+    """Plain text point files: x y z [r g b] or x y z intensity [r g b], spaces or commas."""
+    with open(src, "r", errors="ignore") as f:
+        head = [f.readline() for _ in range(5)]
+    skip = 0
+    while skip < len(head) and not head[skip].replace(",", " ").split()[0].lstrip("-").replace(".", "", 1).replace("e", "", 1).isdigit():
+        skip += 1
+    sep = "," if "," in head[skip] else None
+    data = np.loadtxt(src, delimiter=sep, skiprows=skip, dtype=np.float64)
+    cols = data.shape[1]
+    xyz = data[:, :3]
+    rgb = intensity = None
+    if cols >= 7:      # x y z intensity r g b  (common for .pts / CloudCompare)
+        intensity, rgb = data[:, 3], data[:, 4:7]
+    elif cols == 6:    # x y z r g b
+        rgb = data[:, 3:6]
+    elif cols == 4:
+        intensity = data[:, 3]
+    if rgb is not None:
+        rgb = rgb / (255.0 if rgb.max() > 1.0 else 1.0)
+    if intensity is not None:
+        lo, hi = np.percentile(intensity, [1, 99])
+        intensity = np.clip((intensity - lo) / max(hi - lo, 1e-9) * 65535, 0, 65535)
+    log(f"text file {src.name}: {len(xyz):,} points, {cols} columns")
+    return xyz, rgb, intensity
+
+
+def prepare_input(raw: Path) -> Path:
+    """Return a file PDAL can read. Meshes and text files get converted to LAS next to the raw copy."""
+    ext = raw.suffix.lower()
+    if ext in POINT_FORMATS:
+        return raw
+    if ext == ".ply":
+        # A .ply can be a point cloud (fine for PDAL) or a mesh (sample it).
+        with open(raw, "rb") as f:
+            header = f.read(4096).decode("latin-1")
+        if "element face" not in header or "element face 0" in header:
+            return raw
+    out = raw.with_suffix(".converted.las")
+    if out.exists() and out.stat().st_mtime > raw.stat().st_mtime:
+        return out
+    if ext in TEXT_FORMATS:
+        xyz, rgb, inten = text_to_points(raw)
+        write_las(out, xyz, rgb, inten)
+    else:
+        pts, rgb = mesh_to_points(raw)
+        write_las(out, pts, rgb)
+    return out
+
+
 # ---------------------------------------------------------------- step 2
 def pick_voxel(point_count):
     """Thinning cube size in metres: 1 cm for small scans, up to 2 cm for big ones."""
@@ -81,13 +322,42 @@ def pick_voxel(point_count):
     return 0.02
 
 
-def pdal_clean(src: Path, master_path: Path, voxel=None):
+def colours_from(arr):
+    """Colour: real RGB if the scanner recorded it, otherwise intensity as grey."""
+    names = arr.dtype.names
+    if all(n in names for n in ("Red", "Green", "Blue")) and arr["Red"].max() > 0:
+        rgb = np.column_stack([arr["Red"], arr["Green"], arr["Blue"]]).astype(np.float64)
+        rgb /= 65535.0 if rgb.max() > 255 else 255.0
+        return rgb, "rgb"
+    if "Intensity" in names and arr["Intensity"].max() > 0:
+        i = arr["Intensity"].astype(np.float64)
+        lo, hi = np.percentile(i, [2, 98])
+        g = np.clip((i - lo) / max(hi - lo, 1e-9), 0, 1)
+        g = 0.30 + 0.55 * g          # keep it in a rock-like mid grey range, never black
+        return np.column_stack([g, g * 0.97, g * 0.92]), "intensity"   # slightly warm grey
+    return np.full((len(arr), 3), 0.62), "none"
+
+
+def pdal_clean(src: Path, master_path: Path, voxel=None, reuse=False):
     """Read, thin, de-noise and recentre the scan. Returns points, colours, info."""
     info = pdal.Reader(str(src)).pipeline().quickinfo
     reader_info = next(iter(info.values()))
     raw_count = int(reader_info.get("num_points", 0))
     if voxel is None:
         voxel = pick_voxel(raw_count)
+
+    if reuse and master_path.exists() and master_path.stat().st_mtime > src.stat().st_mtime:
+        # The slow cleaning step was already done: start from the saved master cloud.
+        t = time.time()
+        pipe = pdal.Reader.copc(filename=str(master_path)).pipeline()
+        pipe.execute()
+        arr = pipe.arrays[0]
+        xyz = np.column_stack([arr["X"], arr["Y"], arr["Z"]]).astype(np.float64)
+        rgb, colour_source = colours_from(arr)
+        log(f"re-using master cloud: {len(arr):,} points ({time.time()-t:.0f} s), colour from {colour_source}")
+        return xyz, rgb, {"raw_count": raw_count, "voxel": voxel, "master_count": len(xyz),
+                          "centre": None, "colour_source": colour_source}
+
     log(f"input has {raw_count:,} points; thinning to one point per {voxel*100:.1f} cm")
 
     pipe = (
@@ -108,21 +378,7 @@ def pdal_clean(src: Path, master_path: Path, voxel=None):
     centre = (xyz.min(0) + xyz.max(0)) / 2.0
     xyz -= centre
 
-    # Colour: real RGB if the scanner recorded it, otherwise intensity as grey.
-    names = arr.dtype.names
-    if all(n in names for n in ("Red", "Green", "Blue")) and arr["Red"].max() > 0:
-        rgb = np.column_stack([arr["Red"], arr["Green"], arr["Blue"]]).astype(np.float64)
-        rgb /= 65535.0 if rgb.max() > 255 else 255.0
-        colour_source = "rgb"
-    elif "Intensity" in names and arr["Intensity"].max() > 0:
-        i = arr["Intensity"].astype(np.float64)
-        lo, hi = np.percentile(i, [2, 98])
-        g = np.clip((i - lo) / max(hi - lo, 1e-9), 0, 1)
-        rgb = np.column_stack([g, g, g])
-        colour_source = "intensity"
-    else:
-        rgb = np.full((len(xyz), 3), 0.6)
-        colour_source = "none"
+    rgb, colour_source = colours_from(arr)
     log(f"colour taken from: {colour_source}")
 
     # Save the cleaned master copy as COPC (cloud-optimised, compressed LAZ).
@@ -198,8 +454,14 @@ def build_mesh(xyz, rgb, target_tris):
     spacing = median_spacing(xyz)
     if len(xyz) > MESH_POINT_BUDGET:
         # Surface points: count goes with 1/size^2, so scale the cube accordingly.
+        # The first guess is usually low, so repeat until we are near the budget.
         v = spacing * math.sqrt(len(xyz) / MESH_POINT_BUDGET)
-        pcd = pcd.voxel_down_sample(v)
+        full = pcd
+        for _ in range(4):
+            pcd = full.voxel_down_sample(v)
+            if len(pcd.points) <= MESH_POINT_BUDGET * 1.15:
+                break
+            v *= math.sqrt(len(pcd.points) / MESH_POINT_BUDGET)
         spacing = median_spacing(np.asarray(pcd.points))
         log(f"meshing on {len(pcd.points):,} points (spacing {spacing*100:.1f} cm)")
 
@@ -211,7 +473,10 @@ def build_mesh(xyz, rgb, target_tris):
     pts = np.asarray(pcd.points)
     diag = float(np.linalg.norm(pts.max(0) - pts.min(0)))
     # Octree depth so the finest cell is about the point spacing.
-    depth = int(np.clip(math.ceil(math.log2(diag / max(spacing, 1e-4))), 8, 12))
+    # Capped at 11: deeper gives tens of millions of triangles that we would only
+    # throw away again when shrinking to the game budget (and shrinking that far
+    # in one go leaves spiky shards).
+    depth = int(np.clip(math.ceil(math.log2(diag / max(spacing, 1e-4))), 8, 11))
     t = time.time()
     log(f"Poisson surface, depth {depth} ...")
     mesh, dens = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
@@ -240,6 +505,14 @@ def build_mesh(xyz, rgb, target_tris):
     # only draws full detail near the player.
     if len(mesh.triangles) > target_tris:
         t = time.time()
+        if len(mesh.triangles) > 8 * target_tris:
+            # Huge meshes: first a quick, even "snap to grid" pass down to ~6x the
+            # budget, then the careful quadric pass for the last step.
+            area = mesh.get_surface_area()
+            cell = math.sqrt(2 * area / (6 * target_tris))
+            mesh = mesh.simplify_vertex_clustering(voxel_size=cell)
+            mesh.remove_degenerate_triangles()
+            log(f"pre-shrunk to {len(mesh.triangles):,} triangles (grid {cell*100:.1f} cm)")
         mesh = mesh.simplify_quadric_decimation(target_number_of_triangles=target_tris)
         mesh.remove_degenerate_triangles()
         mesh.remove_unreferenced_vertices()
@@ -324,19 +597,51 @@ def run_gltfpack(gltfpack: Path, src: Path, dst: Path, mode: str):
     subprocess.run(args, check=True, capture_output=True)
 
 
-def make_thumbnail(path: Path, v, c, size=(512, 320)):
-    """Top-down picture of the cave (looking straight down), lit by height."""
+def make_thumbnail(path: Path, v, c, tris, size=(512, 320)):
+    """
+    Top-down "map" picture of the cave for the menu: every triangle's floor-facing
+    surface, lit from the north-west like a shaded relief map. Pure numpy, no GPU.
+    """
     W, H = size
-    x, y, z = v[:, 0], v[:, 1], v[:, 2]   # game axes: y is up
-    sx = min((W - 1) / ((x.max() - x.min()) * 1.08), (H - 1) / ((z.max() - z.min()) * 1.08))
-    px = ((x - (x.min() + x.max()) / 2) * sx + W / 2).astype(int).clip(0, W - 1)
-    pz = ((z - (z.min() + z.max()) / 2) * sx + H / 2).astype(int).clip(0, H - 1)
-    # Show the floor (lowest surface) so you see the passage shape and its colours.
-    order = np.argsort(-y)              # draw high first, low last -> lowest wins
-    img = np.zeros((H, W, 3), np.float32)
-    img[:] = (0.06, 0.07, 0.09)
-    shade = 0.55 + 0.45 * (y - y.min()) / max(y.max() - y.min(), 1e-6)
-    img[pz[order], px[order]] = c[order] * shade[order, None]
+    ss = 2                                   # draw at 2x and shrink, for smooth edges
+    W2, H2 = W * ss, H * ss
+    x, y, z = v[:, 0], v[:, 1], v[:, 2]      # game axes: y is up
+    s = min((W2 - 1) / ((x.max() - x.min()) * 1.08 + 1e-9), (H2 - 1) / ((z.max() - z.min()) * 1.08 + 1e-9))
+    px = (x - (x.min() + x.max()) / 2) * s + W2 / 2
+    pz = (z - (z.min() + z.max()) / 2) * s + H2 / 2
+
+    # Face normals and a relief light; floors face up (+y) when seen from inside.
+    a, b, cc = v[tris[:, 0]], v[tris[:, 1]], v[tris[:, 2]]
+    fn = np.cross(b - a, cc - a)
+    fn /= np.linalg.norm(fn, axis=1, keepdims=True).clip(min=1e-12)
+    light = np.array([-0.45, 0.75, -0.45]); light /= np.linalg.norm(light)
+    shade = 0.35 + 0.65 * np.clip(np.abs(fn @ light), 0, 1)
+    fc = (c[tris[:, 0]] + c[tris[:, 1]] + c[tris[:, 2]]) / 3 * shade[:, None]
+    fy = (y[tris[:, 0]] + y[tris[:, 1]] + y[tris[:, 2]]) / 3
+
+    # Splat many points per triangle (a cheap rasteriser): lowest surface wins,
+    # so you see the floor plan rather than the outside of the roof.
+    img = np.zeros((H2, W2, 3), np.float32); img[:] = (0.06, 0.07, 0.09)
+    depth = np.full((H2, W2), np.inf)
+    rng = np.random.default_rng(0)
+    for _ in range(6):
+        r1 = np.sqrt(rng.random(len(tris))); r2 = rng.random(len(tris))
+        w0, w1, w2 = 1 - r1, r1 * (1 - r2), r1 * r2
+        sx = (w0 * px[tris[:, 0]] + w1 * px[tris[:, 1]] + w2 * px[tris[:, 2]]).astype(int).clip(0, W2 - 1)
+        sz = (w0 * pz[tris[:, 0]] + w1 * pz[tris[:, 1]] + w2 * pz[tris[:, 2]]).astype(int).clip(0, H2 - 1)
+        order = np.argsort(-fy)              # high first, low last -> lowest wins
+        sx, sz, oy = sx[order], sz[order], fy[order]
+        better = oy < depth[sz, sx]
+        img[sz[better], sx[better]] = fc[order][better]
+        depth[sz[better], sx[better]] = oy[better]
+    # Fill pin-holes from neighbours, then shrink 2x.
+    empty = ~np.isfinite(depth)
+    for dy, dx in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+        nb = np.roll(np.roll(img, dy, 0), dx, 1)
+        nbf = np.roll(np.roll(~empty, dy, 0), dx, 1)
+        fill = empty & nbf
+        img[fill] = nb[fill]; empty &= ~fill
+    img = img.reshape(H, ss, W, ss, 3).mean((1, 3))
     out = (np.clip(img, 0, 1) * 255).astype(np.uint8)
     o3d.io.write_image(str(path), o3d.geometry.Image(np.ascontiguousarray(out)))
 
@@ -385,7 +690,7 @@ def find_start(mesh_game: o3d.geometry.TriangleMesh):
 
 def main():
     ap = argparse.ArgumentParser(description="Turn a raw cave scan into a game-ready cave.")
-    ap.add_argument("input", type=Path, help="scan file: .las .laz .e57 .ply")
+    ap.add_argument("input", type=Path, help="scan file: .las .laz .e57 .ply, a mesh (.glb .obj .stl), or text (.txt .xyz .pts)")
     ap.add_argument("--id", required=True, help="short folder name, e.g. mescla")
     ap.add_argument("--name", required=True, help="name shown in the game menu")
     ap.add_argument("--credit", required=True, help="who made the scan (shown in game)")
@@ -398,14 +703,16 @@ def main():
     ap.add_argument("--gltfpack", type=Path, default=DEFAULT_GLTFPACK)
     ap.add_argument("--pack", choices=["plain", "quantize"], default="plain",
                     help="gltfpack mode; keep 'plain' for Godot 4.8")
+    ap.add_argument("--reuse-master", action="store_true",
+                    help="skip cleaning and start from the saved master cloud (for re-runs)")
     a = ap.parse_args()
 
     t0 = time.time()
     cave_dir = a.caves_root / a.id
     (cave_dir / "game").mkdir(parents=True, exist_ok=True)
 
-    raw = copy_raw(a.input, cave_dir)
-    xyz, rgb, info = pdal_clean(raw, cave_dir / "master" / "cave.copc.laz", a.voxel)
+    raw = prepare_input(copy_raw(a.input, cave_dir))
+    xyz, rgb, info = pdal_clean(raw, cave_dir / "master" / "cave.copc.laz", a.voxel, a.reuse_master)
     mesh, spacing = build_mesh(xyz, rgb, a.triangles)
 
     gv = to_game_axes(np.asarray(mesh.vertices), a.up)
@@ -420,7 +727,7 @@ def main():
     unpacked.unlink()
     log(f"game model: {final} ({final.stat().st_size/1e6:.1f} MB)")
 
-    make_thumbnail(cave_dir / "thumb.png", gv, gc)
+    make_thumbnail(cave_dir / "thumb.png", gv, gc, tris)
 
     game_mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(gv), o3d.utility.Vector3iVector(tris))
     game_mesh.compute_vertex_normals()
