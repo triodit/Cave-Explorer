@@ -51,7 +51,7 @@ Have lidar scans of your cave? We can turn them into a private cave you can expl
 A password keeps casual viewers out; it is not a vault. Anyone who has the password could, with
 effort, copy the cave.
 
-**Get in touch:** open an [issue](https://github.com/triodit/Cave-Explorer/issues) or email (Sarah to add).
+**Get in touch:** email [triodit@yahoo.com](mailto:triodit@yahoo.com) or open an [issue](https://github.com/triodit/Cave-Explorer/issues).
 
 ## Make your own cave levels
 
