@@ -1,0 +1,30 @@
+; Engine configuration file.
+; Cave Explorer - Godot 4.8 prototype
+
+config_version=5
+
+[application]
+
+config/name="Cave Explorer"
+config/description="Pick a lidar-scanned cave and free-fly through it."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+
+[cave_explorer]
+
+; Where to look for processed caves (folders containing cave.json).
+; Exported builds also look in a "caves" folder next to the game's .exe.
+caves_folder="D:/CaveGame/caves"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+anti_aliasing/quality/msaa_3d=1

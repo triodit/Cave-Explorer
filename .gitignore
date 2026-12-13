@@ -1,0 +1,17 @@
+# Godot
+.godot/
+
+# Raw / source scan data (lives in D:\CaveGame\caves, never in git)
+*.las
+*.laz
+*.e57
+*.ply
+*.pts
+*.xyz
+
+# Large intermediate meshes from raw/master folders
+**/raw/**/*.glb
+**/master/**/*.glb
+raw/
+master/
+caves/
