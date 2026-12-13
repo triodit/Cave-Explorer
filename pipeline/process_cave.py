@@ -67,7 +67,7 @@ def copy_raw(src: Path, cave_dir: Path):
         shutil.copy2(src, dst)
     # Keep the licence/source note with the data if there is one.
     note = src.parent / "SOURCE.txt"
-    if note.exists():
+    if note.exists() and note.resolve() != (raw_dir / "SOURCE.txt").resolve():
         shutil.copy2(note, raw_dir / "SOURCE.txt")
     return dst
 
