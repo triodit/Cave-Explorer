@@ -183,7 +183,7 @@ func _apply_lod_ranges(root: Node) -> void:
 		var parts := n.split("_l")
 		if parts.size() != 2 or not ranges.has(parts[0]):
 			continue
-		var r: Array = ranges[parts[0]]
+		var r := _tighten(ranges[parts[0]])
 		var level := int(parts[1])
 		var gi := mi as GeometryInstance3D
 		var margin := float(r[0]) * 0.05   # small overlap so levels don't flicker at the boundary
@@ -204,6 +204,16 @@ func _apply_lod_ranges(root: Node) -> void:
 		count += 1
 	if count:
 		print("detail levels set on %d chunk meshes" % count)
+
+
+## The pipeline's switch distances (0.75 x chunk size + 4 m) keep full detail
+## a long way out, which draws 10M+ triangles in the biggest caves. Pull them in
+## so full detail ends just past the far side of the chunk you are in.
+const LOD_NEAR_FACTOR := 0.45
+func _tighten(r: Array) -> Array:
+	var chunk_diag := maxf((float(r[0]) - 4.0) / 0.75, 1.0)
+	var near := chunk_diag * LOD_NEAR_FACTOR + 1.5
+	return [near, near * 2.2]
 
 
 func _bounds_size() -> Vector3:

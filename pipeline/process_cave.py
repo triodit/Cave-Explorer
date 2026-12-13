@@ -49,7 +49,7 @@ DEFAULT_GLTFPACK = Path(r"D:\CaveGame\tools\gltfpack\gltfpack.exe")
 
 # Most points we turn into surface for one cave. Caves with more cleaned points
 # than this are thinned evenly first (about 20M points -> ~0.5-0.8 GB download).
-MESH_POINT_BUDGET = 20_000_000
+MESH_POINT_BUDGET = 11_000_000   # ~28M full-detail triangles, keeps the download under ~1 GB
 # Caves are cut into chunks of about this many points (~400-600k triangles at full
 # detail), each built separately at full resolution and given 3 levels of detail.
 CHUNK_POINTS = 600_000
