@@ -96,21 +96,27 @@ For local testing: `python -m http.server 8765` in `dist\` and
 `make_catalog.py --base-url http://127.0.0.1:8765/caves/`, then start the game with
 `-- --catalog=http://127.0.0.1:8765/catalog.json`.
 
-## Printable maps (prototype): make_map.py
+## Base maps for cavers: make_map.py
 
-Draws true-scale map sheets from a processed cave (its game model) as PDF to print,
-layered SVG (Inkscape layers) to edit, DXF line work for CAD, and a PNG preview.
+Makes clean, true-scale base maps from a processed cave, meant to be finished by hand
+(names, symbols, notes) in Inkscape or Illustrator. Plain passage fill, crisp walls, a
+simple scale bar (feet and metres) and north arrow, and one SVG layer per element:
+fill, walls, levels (stacked passages), slice, context, section-lines, sections,
+centreline, grid, scalebar, north, caption. Also PDF (print), PNG and DXF (CAD).
 
-    python make_map.py joint-mitnor                          # all sample sheets
-    python make_map.py elaphes --sheets plan                 # whole cave, all levels in one plan
+    python make_map.py joint-mitnor                       # the whole set with defaults
+    python make_map.py elaphes --sheets plan              # whole cave, all levels in one plan
     python make_map.py elaphes --sheets plan --band -12:-8   # only passage between -12 m and -8 m
-    python make_map.py elaphes --sheets slice --slice-at -10 --thickness 0.05
-    python make_map.py elaphes --sheets cut --cut 0,0,90 --thickness 1.0     # vertical cut E,N,bearing
-    python make_map.py elaphes --sheets cut --cut -30,2,40,4                 # vertical cut between 2 points
-    python make_map.py elaphes --sheets profile --section-every 10
+    python make_map.py elaphes --sheets slice --slice-at -10 --thickness 0.05   # thin horizontal cut
+    python make_map.py elaphes --sheets slice --slice-at -10 --thickness 2      # 2 m thick slab
+    python make_map.py elaphes --sheets profile --section-every 10   # projected + extended profile, sections
+    python make_map.py elaphes --sheets cut --cut 0,0,90 --thickness 1.0      # vertical cut E,N,bearing
+    python make_map.py elaphes --sheets cut --cut -30,2,40,4                  # vertical cut between 2 points
 
-Options: --paper A4..A1/letter/tabloid, --scale 250 (1:250; default the largest that fits),
---level-step (metres between wall outlines on plans), --lod (model detail used), --out.
-Heights are metres below the highest point of the scan; north is the scan's grid north
-(not verified). Output goes to D:\CaveGame\maps\<id>\. Maps follow the cave's licence and
-privacy rules: maps of a private cave are private too.
+Options: --units feet|metres (default feet), --transparent (PNG without background),
+--png-dpi, --no-grid, --paper A4..A1/letter/tabloid, --scale 250 (1:250; default the
+largest that fits), --lod (model detail used), --out. Heights given to --band and
+--slice-at are metres from the top of the scan (0 = highest point, negative = down);
+north is the scan's grid north (not verified). --style technical gives the older
+depth-coloured sheets. Output goes to D:\CaveGame\maps\<id>\. Maps follow the cave's
+licence and privacy rules: maps of a private cave are private too.

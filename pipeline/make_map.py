@@ -56,7 +56,7 @@ DEFAULT_CAVES_ROOT = Path(r"D:\CaveGame\caves")
 DEFAULT_OUT = Path(r"D:\CaveGame\maps")
 PAPER_MM = {"A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594),
             "letter": (279.4, 215.9), "tabloid": (431.8, 279.4)}
-SCALES = [50, 100, 200, 250, 500, 1000, 2000, 2500, 5000]
+SCALES = [25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 2500, 5000]
 DEPTH_CMAP = "turbo_r"     # shallow = red/yellow, deep = blue
 INK = "#1b1b1b"
 
@@ -769,6 +769,12 @@ def main() -> None:
     ap.add_argument("--paper", default="A3", choices=list(PAPER_MM), help="paper size (landscape)")
     ap.add_argument("--lod", type=int, default=1, help="detail level of the model to use (0 = full)")
     ap.add_argument("--cell", type=float, help="raster cell size in metres (default automatic)")
+    ap.add_argument("--style", default="clean", choices=["clean", "technical"],
+                    help="clean (default): plain base maps for finishing in Inkscape; technical: depth colours")
+    ap.add_argument("--units", default="feet", choices=["feet", "metres"], help="units for scale bar, grid, DXF")
+    ap.add_argument("--no-grid", dest="grid", action="store_false", help="leave out the grid layer")
+    ap.add_argument("--transparent", action="store_true", help="PNG with a transparent background")
+    ap.add_argument("--png-dpi", type=int, default=200, help="PNG resolution (default 200)")
     ap.add_argument("--caves-root", type=Path, default=DEFAULT_CAVES_ROOT)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     a = ap.parse_args()
@@ -778,6 +784,30 @@ def main() -> None:
     if "samples" in sheets:
         sheets = ["plan", "band", "slice", "profile", "cut", "cutband"]
     depth = float(-cave.lo[2])
+    if a.style == "clean":
+        import map_clean as mc
+        u = mc.Units(a.units)
+        if "samples" in a.sheets.split(","):
+            sheets = ["plan", "band", "slice", "profile", "cut", "cutband"]
+        for s in sheets:
+            if s == "plan":
+                mc.plan(cave, a, u, a.band, "plan_band" if a.band else "plan")
+            elif s == "band":
+                band = a.band or (round(-depth * 0.6, 1), round(-depth * 0.3, 1))
+                mc.plan(cave, a, u, band, f"plan_band_{tag_height(band[0])}_to_{tag_height(band[1])}")
+            elif s == "slice":
+                h = a.slice_at if a.slice_at is not None else round(-depth / 2, 1)
+                mc.slice_sheet(cave, a, u, h, a.thickness)
+            elif s in ("profile", "sections"):
+                mc.profiles(cave, a, u)
+            elif s == "cut":
+                mc.cut(cave, a, u, a.cut, a.thickness, "cut_thin" if a.thickness <= 0.05 else "cut")
+            elif s == "cutband":
+                mc.cut(cave, a, u, a.cut, max(a.thickness, 1.0), "cut_band")
+            else:
+                log(f"unknown sheet {s}")
+        log(f"done in {time.time() - t0:.0f} s -> {a.out / cave.id}")
+        return
     for s in sheets:
         if s == "plan":
             sheet_plan(cave, a, a.band if a.band else None, "plan_band" if a.band else "plan")
