@@ -15,8 +15,10 @@ and rebuilds every chunk as a streamable tile:
 Seams: tiles keep the small overlap they were built with, and borders are protected
 while simplifying, so neighbours (and different detail levels of neighbours) still meet.
 
-    python tile_cave.py peristerionas              # all tiles
-    python tile_cave.py peristerionas --only 3     # one tile, for testing
+    python tile_cave.py build peristerionas [--workers 8]    # everything, on this machine
+    python tile_cave.py plan peristerionas                    # one input file per tile + jobs.json
+    python tile_cave.py work <jobs>/peristerionas/c003.npz    # one tile (any machine)
+    python tile_cave.py merge peristerionas                   # join finished tiles
 """
 from __future__ import annotations
 
@@ -102,7 +104,7 @@ def error_of(mesh, sample):
     return float(np.percentile(d, 99))
 
 
-def simplify_to_error(mesh, sample, err, min_tris=200):
+def simplify_to_error(mesh, sample, err, min_tris=200, steps=2):
     """Halve the triangle count until the error limit is passed, then search between."""
     best = mesh
     best_err = 0.0
@@ -122,7 +124,7 @@ def simplify_to_error(mesh, sample, err, min_tris=200):
         best, best_err, cur = cand, e, cand
         hi_n = len(cand.triangles)
     if lo_n is not None:      # two more steps between the last good count and the failed one
-        for _ in range(2):
+        for _ in range(steps):
             target = (lo_n + hi_n) // 2
             cand = best.simplify_quadric_decimation(target, float("inf"), 1000.0)
             cand.remove_degenerate_triangles()
@@ -375,76 +377,240 @@ def encode(V, UV, T, col_img, nrm_img, quality):
     return parts, meta
 
 
+# ------------------------------------------------------------------ jobs
+# The build is split into independent jobs, one per tile, so it can run on many cores
+# here or be spread over several machines later:
+#   plan   reads the cave model once, cuts it into tiles and writes one input file per
+#          tile (jobs/<id>/tNNN.npz: full-detail mesh + settings) and a job list (jobs.json)
+#   work   builds one tile from its input file alone -> tNNN.part (bytes) + tNNN.json (index)
+#   merge  joins the finished parts into game/tiles.bin + game/tiles.json
+#   build  all three here, with --workers parallel processes; finished tiles are kept,
+#          so a stopped build picks up where it left off.
+
+DEFAULT_JOBS_ROOT = Path(r"D:\CaveGame\work\tile_jobs")
+
+
+def edge_spacing(V, T):
+    """Median edge length of the scan mesh: how fine its detail really is."""
+    e = np.linalg.norm(V[T[:, 0]] - V[T[:, 1]], axis=1)
+    return float(np.median(e))
+
+
+def tile_levels(spacing, base=LEVELS, fine=False):
+    """Per-tile error and texel targets. Fine scans (small caves) get finer limits, so a small
+    cave is not blurrier than its scan; coarse scans keep the defaults (their noise is ~1 cm)."""
+    levels = [dict(l) for l in base]
+    if fine:
+        # shape: about one scan edge; colour: half a scan edge (WebP stores colour at half
+        # resolution, so this keeps the scan's own colour detail)
+        e0 = float(np.clip(spacing, 0.004, base[0]["error"]))
+        t0 = float(np.clip(spacing / 2, 0.002, base[0]["texel"]))
+        for k, l in enumerate(levels):
+            l["error"] = e0 * 3 ** k
+            l["texel"] = t0 * 3 ** k
+    return levels
+
+
+def split_for_texture(V, T, texel, budget=MAX_TEX * MAX_TEX * 0.5):
+    """Cut a chunk into pieces whose full-detail texture fits one MAX_TEX atlas (about half
+    filled), halving along the longest side. Pieces share their border vertices, and borders
+    are protected while simplifying, so they still meet without cracks."""
+    tri = V[T]
+    area = 0.5 * np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
+    out = []
+
+    def rec(idx, depth):
+        need = area[idx].sum() / (texel * texel)
+        if need <= budget or depth >= 6 or len(idx) < 2000:
+            out.append(idx)
+            return
+        c = tri[idx].mean(1)
+        ax = int(np.argmax(c.max(0) - c.min(0)))
+        cut = np.median(c[:, ax])
+        rec(idx[c[:, ax] <= cut], depth + 1)
+        rec(idx[c[:, ax] > cut], depth + 1)
+
+    rec(np.arange(len(T)), 0)
+    return out
+
+
+def plan(cave_id, caves_root, jobs_root, fine, split, quality):
+    cave_dir = caves_root / cave_id
+    meta = json.loads((cave_dir / "cave.json").read_text(encoding="utf-8"))
+    t0 = time.time()
+    chunks = read_chunks(cave_dir / meta.get("model", "game/cave.glb"))
+    jdir = jobs_root / cave_id
+    jdir.mkdir(parents=True, exist_ok=True)
+    jobs = []
+    for name in sorted(chunks):
+        V, N, C, T = chunks[name]
+        levels = tile_levels(edge_spacing(V, T), fine=fine)
+        pieces = split_for_texture(V, T, levels[0]["texel"]) if split else [np.arange(len(T))]
+        for pi, tri_idx in enumerate(pieces):
+            Tp = T[tri_idx]
+            used, Tn = np.unique(Tp.reshape(-1), return_inverse=True)
+            tname = name if len(pieces) == 1 else f"{name}_{pi}"
+            job = {"name": tname, "input": f"{tname}.npz", "levels": levels, "quality": quality,
+                   "tris": int(len(Tp))}
+            np.savez(jdir / job["input"], V=V[used], N=N[used], C=C[used], T=Tn.reshape(-1, 3).astype(np.int32),
+                     job=json.dumps(job))
+            jobs.append(job)
+    (jdir / "jobs.json").write_text(json.dumps({"cave": cave_id, "format": "tiles-v1", "jobs": jobs}, indent=1))
+    log(f"{cave_id}: {len(chunks)} chunks -> {len(jobs)} tile jobs in {jdir} ({time.time() - t0:.0f} s)")
+    return jdir
+
+
+def work(job_file: Path, test_images=False):
+    """Build one tile from its input file. Writes <name>.part and <name>.json beside it."""
+    t = time.time()
+    z = np.load(job_file)
+    job = json.loads(str(z["job"]))
+    V, N, C, T = z["V"], z["N"], z["C"], z["T"].astype(np.int64)
+    hi = legacy(V, T)
+    hi_scene = o3d.t.geometry.RaycastingScene()
+    hi_scene.add_triangles(o3d.t.geometry.TriangleMesh.from_legacy(hi))
+    rng = np.random.default_rng(1)
+    sample = V[rng.choice(len(V), min(len(V), 60000), replace=False)]
+    tile = {"name": job["name"], "lo": V.min(0).round(4).tolist(), "hi": V.max(0).round(4).tolist(),
+            "full_tris": int(len(T)), "lods": []}
+    blobs, offset = [], 0
+    cur = hi
+    for li, lv in enumerate(job["levels"]):
+        cur, err = simplify_to_error(cur, sample, lv["error"], steps=job.get("search_steps", 4))
+        low = make_manifold(o3d.geometry.TriangleMesh(cur))
+        uvs, col, nrm, size, info = atlas_and_bake(low, hi_scene, N, C, T, lv["texel"])
+        Vq, UV, Tq = unweld(low, uvs)
+        parts, m = encode(Vq, UV, Tq, col, nrm, job["quality"])
+        m.update({"error_mm": round(err * 1000, 1), "tex": size, **info, "parts": {}})
+        for k, b in parts.items():
+            blobs.append(b)
+            m["parts"][k] = [offset, len(b)]      # offsets inside this tile's .part
+            offset += len(b)
+        tile["lods"].append(m)
+        if test_images:
+            Image.fromarray(col).save(job_file.with_name(f"{job['name']}_l{li}_col.png"))
+            Image.fromarray(nrm).save(job_file.with_name(f"{job['name']}_l{li}_nrm.png"))
+    part = job_file.with_suffix(".part")
+    tmp = part.with_suffix(".part.tmp")
+    tmp.write_bytes(b"".join(blobs))
+    tmp.replace(part)
+    tile["seconds"] = round(time.time() - t, 1)
+    job_file.with_suffix(".json").write_text(json.dumps(tile))    # written last: marks the job done
+    sizes = [sum(p[1] for p in l["parts"].values()) for l in tile["lods"]]
+    log(f"  {job['name']}: {len(T):,} full tris -> " + ", ".join(
+        f"L{i} {l['tris']:,} tris {l['error_mm']} mm tex {l['tex']}x{l['tex_h']} @{l['texel_mm']} mm ({s / 1e6:.1f} MB)"
+        for i, (l, s) in enumerate(zip(tile["lods"], sizes))) + f"  [{tile['seconds']:.0f} s]")
+    return tile
+
+
+def merge(cave_id, caves_root, jobs_root, out_name="tiles"):
+    jdir = jobs_root / cave_id
+    jl = json.loads((jdir / "jobs.json").read_text())
+    out_dir = caves_root / cave_id / "game"
+    index = {"format": "tiles-v1", "tiles": [],
+             "levels": [{"error_m": l["error"], "texel_m": l["texel"]} for l in jl["jobs"][0]["levels"]]}
+    offset = 0
+    tris = [0] * len(index["levels"])
+    tmp = out_dir / f"{out_name}.bin.tmp"
+    with open(tmp, "wb") as fb:
+        for job in jl["jobs"]:
+            stem = jdir / Path(job["input"]).stem
+            tile = json.loads(stem.with_suffix(".json").read_text())
+            fb.write(stem.with_suffix(".part").read_bytes())
+            for li, l in enumerate(tile["lods"]):
+                for k in l["parts"]:
+                    l["parts"][k][0] += offset
+                tris[li] += l["tris"]
+            offset += sum(p[1] for l in tile["lods"] for p in l["parts"].values())
+            tile.pop("seconds", None)
+            index["tiles"].append(tile)
+    index["bytes"] = offset
+    tmp.replace(out_dir / f"{out_name}.bin")
+    (out_dir / f"{out_name}.json").write_text(json.dumps(index, indent=1))
+    log(f"{cave_id}: merged {len(index['tiles'])} tiles, {offset / 1e6:.1f} MB, triangles per level {tris}")
+
+
+def _work_entry(path):
+    # each worker process keeps Open3D's own threading modest, so many tiles run side by side
+    try:
+        work(Path(path))
+        return path, ""
+    except Exception as e:      # report and carry on with the other tiles
+        return path, f"{type(e).__name__}: {e}"
+
+
+def build(cave_id, caves_root, jobs_root, workers, fine, split, quality, replan=False):
+    t0 = time.time()
+    jdir = jobs_root / cave_id
+    if replan or not (jdir / "jobs.json").exists():
+        if jdir.exists():
+            for f in jdir.iterdir():
+                if f.suffix in (".npz", ".part", ".json", ".png", ".tmp"):
+                    f.unlink()
+        plan(cave_id, caves_root, jobs_root, fine, split, quality)
+    jl = json.loads((jdir / "jobs.json").read_text())
+    todo = [str(jdir / j["input"]) for j in jl["jobs"]
+            if not (jdir / Path(j["input"]).stem).with_suffix(".json").exists()]
+    # biggest tiles first, so the last few workers are not left waiting on one huge tile
+    size_of = {str(jdir / j["input"]): j["tris"] for j in jl["jobs"]}
+    todo.sort(key=lambda p: -size_of[p])
+    log(f"{cave_id}: {len(jl['jobs']) - len(todo)} of {len(jl['jobs'])} tiles already built, "
+        f"{len(todo)} to go on {workers} workers")
+    failed = []
+    if todo:
+        import multiprocessing as mp
+        with mp.get_context("spawn").Pool(workers, maxtasksperchild=4) as pool:
+            for path, err in pool.imap_unordered(_work_entry, todo):
+                if err:
+                    failed.append(path)
+                    log(f"  FAILED {Path(path).name}: {err}")
+    if failed:
+        raise SystemExit(f"{len(failed)} tiles failed; fix and run again (finished tiles are kept)")
+    merge(cave_id, caves_root, jobs_root)
+    log(f"{cave_id}: built in {time.time() - t0:.0f} s")
+
+
 # ------------------------------------------------------------------ main
 
 def main():
     ap = argparse.ArgumentParser(description="Build the streamed tile format (tiles-v1) for a processed cave.")
-    ap.add_argument("id")
-    ap.add_argument("--caves-root", type=Path, default=DEFAULT_CAVES_ROOT)
-    ap.add_argument("--only", type=int, help="build just this tile number (test)")
-    ap.add_argument("--quality", type=int, default=82, help="WebP quality for the colour texture")
-    ap.add_argument("--errors", help="comma list of error limits in mm per level, e.g. 10,35,120")
+    sub = ap.add_subparsers(dest="cmd")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--caves-root", type=Path, default=DEFAULT_CAVES_ROOT)
+    common.add_argument("--jobs-root", type=Path, default=DEFAULT_JOBS_ROOT)
+    settings = argparse.ArgumentParser(add_help=False)
+    settings.add_argument("--quality", type=int, default=82, help="WebP quality for the colour texture")
+    settings.add_argument("--coarse", action="store_true",
+                          help="fixed 2/6/18 cm levels for every tile (the first version), "
+                               "instead of following the scan's own detail")
+    settings.add_argument("--no-split", action="store_true",
+                          help="never split a tile; coarsen its texture instead when it gets too big")
+    b = sub.add_parser("build", parents=[common, settings], help="plan + work + merge on this machine")
+    b.add_argument("ids", nargs="+")
+    b.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) // 4))
+    b.add_argument("--replan", action="store_true", help="start over (new settings)")
+    p = sub.add_parser("plan", parents=[common, settings], help="write one input file per tile + jobs.json")
+    p.add_argument("ids", nargs="+")
+    w = sub.add_parser("work", help="build one tile from its input file (any machine)")
+    w.add_argument("job_files", nargs="+", type=Path)
+    w.add_argument("--images", action="store_true", help="also save the textures as PNG")
+    m = sub.add_parser("merge", parents=[common], help="join finished tiles into game/tiles.bin + tiles.json")
+    m.add_argument("ids", nargs="+")
     a = ap.parse_args()
-    levels = [dict(l) for l in LEVELS]
-    if a.errors:
-        for l, e in zip(levels, a.errors.split(",")):
-            l["error"] = float(e) / 1000
-    cave_dir = a.caves_root / a.id
-    meta = json.loads((cave_dir / "cave.json").read_text(encoding="utf-8"))
-    t0 = time.time()
-    chunks = read_chunks(cave_dir / meta.get("model", "game/cave.glb"))
-    names = sorted(chunks)
-    if a.only is not None:
-        names = [names[a.only]]
-    log(f"{a.id}: {len(chunks)} chunks read ({time.time() - t0:.0f} s)")
-    out_dir = cave_dir / "game"
-    bin_path = out_dir / ("tiles.bin" if a.only is None else "tiles_test.bin")
-    index = {"format": "tiles-v1", "levels": [{"error_m": l["error"], "texel_m": l["texel"]} for l in levels],
-             "tiles": []}
-    offset = 0
-    totals = {"bytes": 0, "tris": [0] * len(levels)}
-    with open(bin_path, "wb") as fb:
-        for name in names:
-            t = time.time()
-            V, N, C, T = chunks[name]
-            hi = legacy(V, T)
-            hi_t = o3d.t.geometry.TriangleMesh.from_legacy(hi)
-            hi_scene = o3d.t.geometry.RaycastingScene()
-            hi_scene.add_triangles(hi_t)
-            rng = np.random.default_rng(1)
-            sample = V[rng.choice(len(V), min(len(V), 60000), replace=False)]
-            tile = {"name": name, "lo": V.min(0).round(4).tolist(), "hi": V.max(0).round(4).tolist(),
-                    "full_tris": int(len(T)), "lods": []}
-            cur = hi
-            for li, lv in enumerate(levels):
-                cur, err = simplify_to_error(cur, sample, lv["error"])
-                low = make_manifold(o3d.geometry.TriangleMesh(cur))
-                uvs, col, nrm, size, info = atlas_and_bake(low, hi_scene, N, C, T, lv["texel"])
-                Vq, UV, Tq = unweld(low, uvs)
-                parts, m = encode(Vq, UV, Tq, col, nrm, a.quality)
-                m.update({"error_mm": round(err * 1000, 1), "tex": size, **info, "parts": {}})
-                for k, b in parts.items():
-                    fb.write(b)
-                    m["parts"][k] = [offset, len(b)]
-                    offset += len(b)
-                tile["lods"].append(m)
-                totals["tris"][li] += m["tris"]
-                if a.only is not None:
-                    Image.fromarray(col).save(out_dir / f"test_{name}_l{li}_col.png")
-                    Image.fromarray(nrm).save(out_dir / f"test_{name}_l{li}_nrm.png")
-            index["tiles"].append(tile)
-            sizes = [sum(p[1] for p in l["parts"].values()) for l in tile["lods"]]
-            if a.only is not None:
-                for i, l in enumerate(tile["lods"]):
-                    log(f"    L{i} parts: " + ", ".join(f"{k} {v[1] / 1e6:.2f} MB" for k, v in l["parts"].items())
-                        + f"; charts {l['charts']}, fill {l['fill_pct']}%, texel {l['texel_mm']} mm")
-            log(f"  {name}: {len(T):,} full tris -> " + ", ".join(
-                f"L{i} {l['tris']:,} tris {l['error_mm']} mm tex {l['tex']} ({s / 1e6:.1f} MB)"
-                for i, (l, s) in enumerate(zip(tile["lods"], sizes))) + f"  [{time.time() - t:.0f} s]")
-    index["bytes"] = offset
-    (out_dir / ("tiles.json" if a.only is None else "tiles_test.json")).write_text(json.dumps(index, indent=1))
-    log(f"done: {offset / 1e6:.1f} MB in {len(index['tiles'])} tiles, triangles per level {totals['tris']} "
-        f"({time.time() - t0:.0f} s)")
+    if a.cmd == "build":
+        for cid in a.ids:
+            build(cid, a.caves_root, a.jobs_root, a.workers, not a.coarse, not a.no_split, a.quality, a.replan)
+    elif a.cmd == "plan":
+        for cid in a.ids:
+            plan(cid, a.caves_root, a.jobs_root, not a.coarse, not a.no_split, a.quality)
+    elif a.cmd == "work":
+        for f in a.job_files:
+            work(f, a.images)
+    elif a.cmd == "merge":
+        for cid in a.ids:
+            merge(cid, a.caves_root, a.jobs_root)
+    else:
+        ap.print_help()
 
 
 if __name__ == "__main__":
