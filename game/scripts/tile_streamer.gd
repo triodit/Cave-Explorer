@@ -6,8 +6,9 @@ extends Node3D
 ## the camera is, load it on a worker thread (read from game/tiles.bin, inflate, decode the
 ## WebP textures, block-compress them for the GPU), and swap it in when ready. Tiles far
 ## away are dropped. A memory budget keeps the total in check: if the wanted set does not
-## fit, the farthest tiles get coarser first. So the length of the cave does not change
-## memory use or frame rate.
+## fit, the farthest tiles get coarser first. Only tiles near the camera are looked at
+## (a coarse spatial grid finds them), so the length of the cave does not change memory
+## use or frame rate.
 ##
 ## Meshes are handed to the renderer as raw bytes: positions are 16-bit numbers inside the
 ## tile's box, turned into floats by an Image conversion (fast, native code) and placed by
@@ -23,7 +24,11 @@ const APPLY_PER_FRAME := 3       ## finished tiles handed to the renderer per fr
 
 var camera: Camera3D
 var budget_bytes := 1500 * 1000 * 1000   ## GPU memory for tiles (textures + meshes)
-var far_unload := 800.0          ## tiles further than this are dropped entirely
+var far_unload := 400.0          ## tiles further than this are dropped entirely
+var base_radius := 40.0          ## "ready to fly" once every tile this close has something loaded
+const CELL := 32.0               ## spatial grid for finding nearby tiles quickly
+const UPDATE_EVERY := 4          ## frames between level updates (or sooner if the camera jumps)
+const FREES_PER_FRAME := 24
 
 var _dir: String
 var _index: Dictionary
@@ -39,7 +44,15 @@ var _format := 0
 var _base_sent := false
 var _settled_sent := false
 var used_bytes := 0
-var stats := {"loads": 0, "load_ms": 0.0}
+var stats := {"loads": 0, "load_ms": 0.0, "hole_s": 0.0, "coarse_s": 0.0, "update_ms_max": 0.0}
+var _grid := {}                  ## Vector3i cell -> Array of tile indices
+var _active := {}                ## tile index -> true: tiles wanted, shown or loading
+var _last_pos := Vector3(INF, INF, INF)
+var _frame := 0
+var _to_free: Array = []
+var _vel := Vector3.ZERO          ## smoothed camera velocity, to load ahead of where you fly
+var _prev_pos := Vector3(INF, INF, INF)
+const LOOK_AHEAD := 1.5           ## seconds
 
 
 func open(folder: String, index_file := "game/tiles.json") -> bool:
@@ -66,6 +79,18 @@ func _setup(parsed) -> bool:
 	_format = _probe_format()
 	for t in _index["tiles"]:
 		_tiles.append(_make_tile(t))
+	# each tile goes into every grid cell its box touches
+	for i in _tiles.size():
+		var b: AABB = _tiles[i]["box"]
+		var c0 := Vector3i((b.position / CELL).floor())
+		var c1 := Vector3i((b.end / CELL).floor())
+		for x in range(c0.x, c1.x + 1):
+			for y in range(c0.y, c1.y + 1):
+				for z in range(c0.z, c1.z + 1):
+					var key := Vector3i(x, y, z)
+					if not _grid.has(key):
+						_grid[key] = []
+					_grid[key].append(i)
 	print("tile streamer: %d tiles, %d detail levels, %.0f MB of tile data" % [_tiles.size(), _index["levels"].size(), float(_index.get("bytes", 0)) / 1e6])
 	return true
 
@@ -90,12 +115,54 @@ func _probe_format() -> int:
 	return int(RenderingServer.mesh_get_surface(m.get_rid(), 0)["format"])
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if camera == null or _tiles.is_empty():
 		return
-	_choose_levels()
+	_frame += 1
+	var pos := camera.global_position
+	if _prev_pos.x != INF and delta > 0.0:
+		var v := (pos - _prev_pos) / delta
+		if v.length() < 200.0:        # ignore teleports
+			_vel = _vel.lerp(v, clampf(delta * 4.0, 0.0, 1.0))
+	_prev_pos = pos
+	if _frame % UPDATE_EVERY == 0 or pos.distance_to(_last_pos) > 2.0:
+		var t0 := Time.get_ticks_usec()
+		_last_pos = pos
+		_choose_levels()
+		stats["update_ms_max"] = maxf(stats["update_ms_max"], (Time.get_ticks_usec() - t0) / 1000.0)
+	var t1 := Time.get_ticks_usec()
 	_apply_finished()
+	var t2 := Time.get_ticks_usec()
 	_start_jobs()
+	var t3 := Time.get_ticks_usec()
+	_free_some()
+	var t4 := Time.get_ticks_usec()
+	stats["apply_ms_max"] = maxf(stats.get("apply_ms_max", 0.0), (t2 - t1) / 1000.0)
+	stats["start_ms_max"] = maxf(stats.get("start_ms_max", 0.0), (t3 - t2) / 1000.0)
+	stats["free_ms_max"] = maxf(stats.get("free_ms_max", 0.0), (t4 - t3) / 1000.0)
+	# pop-in bookkeeping: near tiles with nothing shown (a hole) or shown coarser than wanted
+	for i in _active:
+		var t: Dictionary = _tiles[i]
+		if t["want"] >= 0 and t.get("dist", INF) < 30.0:
+			if t["cur"] < 0:
+				stats["hole_s"] += delta
+			elif t["cur"] > t["want"]:
+				stats["coarse_s"] += delta
+
+
+## Tiles whose boxes are within the far distance, found through the grid.
+func _nearby(p: Vector3, r: float) -> Dictionary:
+	var found := {}
+	var c0 := Vector3i(((p - Vector3.ONE * r) / CELL).floor())
+	var c1 := Vector3i(((p + Vector3.ONE * r) / CELL).floor())
+	for x in range(c0.x, c1.x + 1):
+		for y in range(c0.y, c1.y + 1):
+			for z in range(c0.z, c1.z + 1):
+				var l = _grid.get(Vector3i(x, y, z))
+				if l != null:
+					for i in l:
+						found[i] = true
+	return found
 
 
 ## Pick the wanted level for every tile from its distance to the camera.
@@ -105,11 +172,21 @@ func _choose_levels() -> void:
 	var proj := h / (2.0 * tan(deg_to_rad(camera.fov) / 2.0))
 	var levels: Array = _index["levels"]
 	var order := []
-	for i in _tiles.size():
+	var ahead := cam_pos + _vel * LOOK_AHEAD
+	var near := _nearby(cam_pos, far_unload)
+	for i in _active:
+		if not near.has(i):
+			_tiles[i]["want"] = -1
+			_tiles[i]["dist"] = INF
+	for i in near:
+		_active[i] = true
+	for i in near:
 		var tile: Dictionary = _tiles[i]
 		var box: AABB = tile["box"]
 		var d := _distance_to_box(cam_pos, box)
 		tile["dist"] = d
+		# load for where the camera will be shortly, too
+		d = minf(d, _distance_to_box(ahead, box))
 		if d > far_unload:
 			tile["want"] = -1
 			continue
@@ -156,15 +233,20 @@ func _start_jobs() -> void:
 	if _jobs >= MAX_JOBS:
 		return
 	var cands := []
-	for i in _tiles.size():
+	var gone := []
+	for i in _active:
 		var t: Dictionary = _tiles[i]
 		if t["loading"] >= 0:
 			continue
 		if t["want"] >= 0 and t["want"] != t["cur"]:
 			# tiles with nothing shown first, then by distance
 			cands.append([0 if t["cur"] < 0 else 1, t["dist"], i])
-		elif t["want"] < 0 and t["cur"] >= 0:
-			_free_tile(t)
+		elif t["want"] < 0:
+			if t["cur"] >= 0:
+				_to_free.append(i)
+			gone.append(i)
+	for i in gone:
+		_active.erase(i)
 	cands.sort()
 	for c in cands:
 		if _jobs >= MAX_JOBS:
@@ -177,10 +259,17 @@ func _start_jobs() -> void:
 		# read the shared tile dictionaries while the main thread updates them
 		var meta: Dictionary = t["meta"]["lods"][t["want"]].duplicate(true)
 		_task_ids.append(WorkerThreadPool.add_task(_load_job.bind(i, t["want"], meta), false, "tile"))
-	if cands.is_empty() and _jobs == 0:
-		if not _base_sent:
+	if not _base_sent:
+		var ready := true
+		for i in _active:
+			var t: Dictionary = _tiles[i]
+			if t["want"] >= 0 and t["cur"] < 0 and t.get("dist", INF) < base_radius:
+				ready = false
+				break
+		if ready and _frame > 1:
 			_base_sent = true
 			base_ready.emit()
+	if cands.is_empty() and _jobs == 0:
 		if not _settled_sent:
 			_settled_sent = true
 			settled.emit()
@@ -276,6 +365,16 @@ func _apply_finished() -> void:
 		used_bytes += t["bytes"]
 		stats["loads"] += 1
 		stats["load_ms"] += r["ms"]
+
+
+func _free_some() -> void:
+	var n := 0
+	while not _to_free.is_empty() and n < FREES_PER_FRAME:
+		var i: int = _to_free.pop_back()
+		var t: Dictionary = _tiles[i]
+		if t["want"] < 0 and t["loading"] < 0:
+			_free_tile(t)
+		n += 1
 
 
 func _free_tile(t: Dictionary) -> void:

@@ -354,6 +354,8 @@ func _test_fly(cave: Dictionary) -> void:
 		var dt := (now - last) / 1e6
 		last = now
 		frames.append(dt * 1000.0)
+		if dt * 1000.0 > 100.0:
+			print("long frame %.0f ms at %.0f s, segment %d" % [dt * 1000.0, (now - start) / 1e6, seg])
 		along += speed * dt
 		while seg < pts.size() - 1 and along > pts[seg].distance_to(pts[seg + 1]):
 			along -= pts[seg].distance_to(pts[seg + 1])
@@ -374,7 +376,11 @@ func _test_fly(cave: Dictionary) -> void:
 		total, secs, n, n / secs, sorted[n / 2], sorted[int(n * 0.99)], sorted[n - 1],
 		sorted.size() - sorted.bsearch(16.7), vram_peak / 1e6])
 	if view.streamer:
+		var st: Dictionary = view.streamer.stats
 		print("tiles: %d loads, avg %.0f ms per load (worker), now [none, L0, L1, L2] = %s, budget use %.0f MB" % [
-			view.streamer.stats["loads"], view.streamer.stats["load_ms"] / maxf(view.streamer.stats["loads"], 1),
+			st["loads"], st["load_ms"] / maxf(st["loads"], 1),
 			str(view.streamer.level_counts()), view.streamer.used_bytes / 1e6])
+		print("pop-in: near tiles (< 30 m) missing for %.2f tile-seconds, coarser than wanted for %.1f tile-seconds; slowest level update %.2f ms" % [
+			st["hole_s"], st["coarse_s"], st["update_ms_max"]])
+		print("slowest per-frame steps: apply %.2f ms, start %.2f ms, free %.2f ms" % [st.get("apply_ms_max", 0), st.get("start_ms_max", 0), st.get("free_ms_max", 0)])
 	get_tree().quit(0)
