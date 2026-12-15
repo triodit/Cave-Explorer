@@ -420,7 +420,7 @@ func _verify(part: String, j: Dictionary) -> String:
 
 const MAX_FILES := 5000
 const MAX_FILE_BYTES := 4_000_000_000
-const ALLOWED_EXT := ["json", "glb", "png", "jpg", "txt", "md", "pdf", "html"]
+const ALLOWED_EXT := ["json", "glb", "bin", "png", "jpg", "txt", "md", "pdf", "html"]
 
 ## Check a .cave pack and unpack it into user://caves/<id>. Returns [error, id];
 ## error is "" when it worked. expected_id: the id the catalog promised ("" for files).
@@ -454,7 +454,11 @@ func _unpack(pack: String, j: Dictionary, expected_id := "") -> Array:
 		zip.close()
 		return ["downloaded file is a different cave (%s)" % id, id]
 	var model := str(meta.get("model", "game/cave.glb"))
-	if not model in files or model.get_extension().to_lower() != "glb":
+	var tiled := str(meta.get("format", "")) == "tiles-v1"
+	if tiled and not ("game/tiles.json" in files and "game/tiles.bin" in files):
+		zip.close()
+		return ["this cave file is missing its tile data", id]
+	if not tiled and (not model in files or model.get_extension().to_lower() != "glb"):
 		zip.close()
 		return ["this cave file has no 3D model (%s)" % model, id]
 
@@ -624,7 +628,8 @@ func forget_key(id: String) -> void:
 
 
 ## Unlock a password-protected cave in memory. password "" = use the remembered key.
-## Emits unlocked(id, cave, error); cave carries the model bytes in "_model_bytes".
+## Emits unlocked(id, cave, error); cave carries the model bytes in "_model_bytes"
+## (or, for tiled caves, the tile data in "_tiles_index" and "_tiles_bin").
 func unlock(id: String, password: String, remember: bool) -> void:
 	if unlocking.has(id):
 		return
@@ -655,13 +660,18 @@ func _unlock_worker(id: String, password: String, remember: bool, j: Dictionary)
 			var files: Dictionary = r["files"]
 			var meta = JSON.parse_string(files.get("cave.json", PackedByteArray()).get_string_from_utf8())
 			var model_name := str(meta.get("model", "game/cave.glb")) if typeof(meta) == TYPE_DICTIONARY else ""
-			if typeof(meta) != TYPE_DICTIONARY or not files.has(model_name):
+			var tiled := files.has("game/tiles.json") and files.has("game/tiles.bin")
+			if typeof(meta) != TYPE_DICTIONARY or not (tiled or files.has(model_name)):
 				err = "the cave inside is incomplete"
 			else:
 				result = meta
 				result["id"] = id
 				result["folder"] = ProjectSettings.globalize_path(folder)
-				result["_model_bytes"] = files[model_name]
+				if tiled:   # streamed tile format: kept in memory, never written to disk
+					result["_tiles_index"] = files["game/tiles.json"].get_string_from_utf8()
+					result["_tiles_bin"] = files["game/tiles.bin"]
+				else:
+					result["_model_bytes"] = files[model_name]
 				if remember:
 					var kf := FileAccess.open(folder.path_join("key.txt"), FileAccess.WRITE)
 					kf.store_string(master.hex_encode())

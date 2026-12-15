@@ -118,7 +118,14 @@ func _ready() -> void:
 		streamer = TileStreamerScript.new()
 		streamer.name = "Tiles"
 		add_child(streamer)
-		if streamer.open(cave["folder"]):
+		var ok: bool
+		if cave.has("_tiles_bin"):
+			ok = streamer.open_memory(cave["_tiles_index"], cave["_tiles_bin"])
+			cave.erase("_tiles_bin")
+			cave.erase("_tiles_index")
+		else:
+			ok = streamer.open(cave["folder"])
+		if ok:
 			streamer.camera = camera
 			for arg in OS.get_cmdline_user_args():
 				if arg.begins_with("--tile-budget="):   # MB of video memory for tiles (testing)
@@ -135,6 +142,8 @@ func _ready() -> void:
 
 
 func _use_tiles() -> bool:
+	if cave.has("_tiles_bin"):
+		return true
 	if cave.has("_model_bytes") or "--no-tiles" in OS.get_cmdline_user_args():
 		return false
 	return FileAccess.file_exists(String(cave.get("folder", "")).path_join("game/tiles.json"))

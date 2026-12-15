@@ -29,6 +29,7 @@ var _dir: String
 var _index: Dictionary
 var _tiles: Array = []           ## per tile: Dictionary (see _make_tile)
 var _file: FileAccess
+var _mem := PackedByteArray()    ## tile data held in memory (password-protected caves)
 var _file_lock := Mutex.new()
 var _done_lock := Mutex.new()
 var _done: Array = []
@@ -42,21 +43,30 @@ var stats := {"loads": 0, "load_ms": 0.0}
 
 
 func open(folder: String, index_file := "game/tiles.json") -> bool:
-	var txt := FileAccess.get_file_as_string(folder.path_join(index_file))
-	var parsed = JSON.parse_string(txt)
-	if not (parsed is Dictionary) or parsed.get("format", "") != "tiles-v1":
-		push_error("not a tiles-v1 index: " + folder.path_join(index_file))
-		return false
-	_index = parsed
-	_dir = folder
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join(index_file)))
 	_file = FileAccess.open(folder.path_join(index_file.get_basename() + ".bin"), FileAccess.READ)
 	if _file == null:
 		push_error("cannot open tile data next to " + index_file)
 		return false
+	_dir = folder
+	return _setup(parsed)
+
+
+## Password-protected caves: the tile data was decrypted into memory and never touches the disk.
+func open_memory(index_text: String, data: PackedByteArray) -> bool:
+	_mem = data
+	return _setup(JSON.parse_string(index_text))
+
+
+func _setup(parsed) -> bool:
+	if not (parsed is Dictionary) or parsed.get("format", "") != "tiles-v1":
+		push_error("not a tiles-v1 tile index")
+		return false
+	_index = parsed
 	_format = _probe_format()
 	for t in _index["tiles"]:
 		_tiles.append(_make_tile(t))
-	print("tile streamer: %d tiles, %d detail levels, %.0f MB on disk" % [_tiles.size(), _index["levels"].size(), float(_index.get("bytes", 0)) / 1e6])
+	print("tile streamer: %d tiles, %d detail levels, %.0f MB of tile data" % [_tiles.size(), _index["levels"].size(), float(_index.get("bytes", 0)) / 1e6])
 	return true
 
 
@@ -186,8 +196,12 @@ func _load_job(ti: int, li: int, l: Dictionary) -> void:
 	var bufs := {}
 	_file_lock.lock()
 	for k in ["pos", "uv", "idx", "col", "nrm"]:
-		_file.seek(int(p[k][0]))
-		bufs[k] = _file.get_buffer(int(p[k][1]))
+		var off := int(p[k][0])
+		if _file:
+			_file.seek(off)
+			bufs[k] = _file.get_buffer(int(p[k][1]))
+		else:
+			bufs[k] = _mem.slice(off, off + int(p[k][1]))
 	_file_lock.unlock()
 	var n := int(l["verts"])
 	var pos: PackedByteArray = bufs["pos"].decompress(int(raw["pos"]), FileAccess.COMPRESSION_DEFLATE)

@@ -96,6 +96,24 @@ For local testing: `python -m http.server 8765` in `dist\` and
 `make_catalog.py --base-url http://127.0.0.1:8765/caves/`, then start the game with
 `-- --catalog=http://127.0.0.1:8765/catalog.json`.
 
+## Long caves: streamed tiles (experimental): tile_cave.py
+
+    python tile_cave.py <cave-id>
+
+Turns a processed cave (game\cave.glb) into the streamed tile format: game\tiles.json and
+game\tiles.bin next to the model. Each tile gets three detail levels chosen by how far the
+shape may drift from the scan (about 2 cm, 6 cm and 18 cm) instead of fixed triangle counts.
+Scan colour and the fine bumps are baked into WebP textures, so the meshes can be much lighter.
+
+When a cave folder has tiles.json the game streams it: nearby tiles in full detail, far ones
+coarser, loaded in the background within a video-memory budget, so a long cave costs about the
+same memory and frame rate as a short one. Start the game with `-- --no-tiles` to compare with
+the old model, or `-- --test-fly=<id> --path=points.txt` to time a fly-through.
+
+    python package_cave.py <cave-id> --tiles [--password]
+
+packs the tile format into dist\caves-tiles\ (kept apart from the published packs).
+
 ## Base maps for cavers: make_map.py
 
 Makes clean, true-scale base maps from a processed cave, meant to be finished by hand

@@ -11,6 +11,9 @@ For every cave folder D:\\CaveGame\\caves\\<id>\\ this writes into dist\\caves\\
     <id>-thumb.png          small picture so the menu can show the cave before download
     <id>-v<version>.json    size and sha256 of the zip (read by make_catalog.py)
 
+--tiles packs the streamed tile format instead (game\\tiles.json + tiles.bin, made by
+tile_cave.py) into dist\\caves-tiles\\.
+
 Never includes raw\\ or master\\ data. The version comes from "version" in
 cave.json (default 1); bump it when you rebuild a cave so players get "Update available".
 """
@@ -81,26 +84,38 @@ def write_locked(path: Path, public: dict, files: list[tuple[str, bytes]], passw
     path.write_bytes(head + body + tag)
 
 
-def package(cave_dir: Path, out_dir: Path, password: str = "", public_thumb: bool = False) -> dict:
+def package(cave_dir: Path, out_dir: Path, password: str = "", public_thumb: bool = False,
+            tiles: bool = False) -> dict:
     meta = json.loads((cave_dir / "cave.json").read_text(encoding="utf-8"))
     cid = meta["id"]
     version = int(meta.get("version", 1))
-    model = cave_dir / meta.get("model", "game/cave.glb")
     thumb = cave_dir / meta.get("thumbnail", "thumb.png")
-    if not model.exists():
-        raise SystemExit(f"{cid}: model missing ({model})")
+    if tiles:
+        # streamed tile format (tile_cave.py): tiles.json + tiles.bin instead of the .glb model
+        parts = [("game/tiles.json", cave_dir / "game" / "tiles.json"),
+                 ("game/tiles.bin", cave_dir / "game" / "tiles.bin")]
+        meta = {k: v for k, v in meta.items() if k not in ("model", "lod_ranges")}
+        meta["format"] = "tiles-v1"
+    else:
+        parts = [(meta.get("model", "game/cave.glb"), cave_dir / meta.get("model", "game/cave.glb"))]
+    for _, f in parts:
+        if not f.exists():
+            raise SystemExit(f"{cid}: missing {f}" + (" (run tile_cave.py first)" if tiles else ""))
+    model = parts[-1][1]
 
     out_dir.mkdir(parents=True, exist_ok=True)
     zip_path = out_dir / f"{cid}-v{version}.cave"
     if password:
-        return _package_locked(cave_dir, meta, model, thumb, zip_path, password, public_thumb)
+        return _package_locked(cave_dir, meta, parts, thumb, zip_path, password, public_thumb)
     tmp = zip_path.with_suffix(".cave.part")
     t0 = time.time()
     with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1,
                          allowZip64=True) as z:
         packed = dict(meta, version=version)
         z.writestr("cave.json", json.dumps(packed, indent=2, ensure_ascii=False))
-        z.write(model, meta.get("model", "game/cave.glb"))
+        for arc, f in parts:
+            # tiles.bin is already compressed inside: store it as is (faster to open)
+            z.write(f, arc, compress_type=zipfile.ZIP_STORED if arc.endswith(".bin") else zipfile.ZIP_DEFLATED)
         if thumb.exists():
             z.write(thumb, meta.get("thumbnail", "thumb.png"))
         source = cave_dir / "raw" / "SOURCE.txt"
@@ -130,8 +145,10 @@ def package(cave_dir: Path, out_dir: Path, password: str = "", public_thumb: boo
         "size_bytes": zip_path.stat().st_size,
         "sha256": sha256_of(zip_path),
         "thumb_file": f"{cid}-thumb.png" if thumb.exists() else "",
-        "model_bytes": model.stat().st_size,
+        "model_bytes": sum(f.stat().st_size for _, f in parts),
     }
+    if tiles:
+        info["format"] = "tiles-v1"
     (out_dir / f"{cid}-v{version}.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     print(f"{cid}: {zip_path.name}  {info['size_bytes'] / 1e6:.1f} MB "
           f"(model {info['model_bytes'] / 1e6:.1f} MB)  sha256 {info['sha256'][:16]}...  "
@@ -149,12 +166,12 @@ def _credits_text(cave_dir: Path, meta: dict) -> str:
     return text
 
 
-def _package_locked(cave_dir, meta, model, thumb, out_path, password, public_thumb) -> dict:
+def _package_locked(cave_dir, meta, parts, thumb, out_path, password, public_thumb) -> dict:
     t0 = time.time()
     cid = meta["id"]
     version = int(meta.get("version", 1))
     files = [("cave.json", json.dumps(dict(meta, version=version), indent=2, ensure_ascii=False).encode("utf-8")),
-             (meta.get("model", "game/cave.glb"), model.read_bytes()),
+             *[(arc, f.read_bytes()) for arc, f in parts],
              ("CREDITS.txt", _credits_text(cave_dir, meta).encode("utf-8"))]
     if thumb.exists():
         files.append((meta.get("thumbnail", "thumb.png"), thumb.read_bytes()))
@@ -164,7 +181,8 @@ def _package_locked(cave_dir, meta, model, thumb, out_path, password, public_thu
         public["thumb_png"] = base64.b64encode(thumb.read_bytes()).decode("ascii")
     write_locked(out_path, public, files, password)
     info = {"id": cid, "version": version, "file": out_path.name, "size_bytes": out_path.stat().st_size,
-            "sha256": sha256_of(out_path), "thumb_file": "", "model_bytes": model.stat().st_size,
+            "sha256": sha256_of(out_path), "thumb_file": "",
+            "model_bytes": sum(f.stat().st_size for _, f in parts),
             "password_required": True}
     (out_path.parent / f"{cid}-v{version}.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     print(f"{cid}: {out_path.name}  {info['size_bytes'] / 1e6:.1f} MB, password protected  {time.time() - t0:.0f} s")
@@ -182,6 +200,9 @@ def main() -> None:
                          "or set CAVE_PASSWORD). Players need it to open the cave.")
     ap.add_argument("--public-thumbnail", action="store_true",
                     help="with --password: still show the thumbnail before unlocking")
+    ap.add_argument("--tiles", action="store_true",
+                    help="pack the streamed tile format (from tile_cave.py) instead of the .glb model; "
+                         "written to dist/caves-tiles unless --dist is given")
     a = ap.parse_args()
     ids = list(a.ids)
     if a.all:
@@ -199,7 +220,8 @@ def main() -> None:
         if len(password) < 6:
             raise SystemExit("Please use a password of at least 6 characters.")
     for cid in ids:
-        package(a.caves_root / cid, a.dist / "caves", password, a.public_thumbnail)
+        package(a.caves_root / cid, a.dist / ("caves-tiles" if a.tiles else "caves"), password,
+                a.public_thumbnail, a.tiles)
 
 
 if __name__ == "__main__":
