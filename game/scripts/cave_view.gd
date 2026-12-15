@@ -8,6 +8,7 @@ signal back_to_menu
 
 const FlyCamera := preload("res://scripts/fly_camera.gd")
 const HudScript := preload("res://scripts/hud.gd")
+const TileStreamerScript := preload("res://scripts/tile_streamer.gd")
 
 const MODE_HELP := {
 	FlyCamera.Mode.UPRIGHT: "UPRIGHT\nMouse: look   W A S D: move   Space: up   C / Ctrl: down\nShift: faster   Wheel: speed",
@@ -16,6 +17,7 @@ const MODE_HELP := {
 
 var cave: Dictionary
 var camera: Camera3D
+var streamer = null    # the tile streamer, when the cave uses the streamed tile format
 var lit := true      # true = whole cave lit (default), false = flashlight only
 
 var _lamp: SpotLight3D
@@ -111,10 +113,42 @@ func _ready() -> void:
 	ui.add_child(_pause)
 	_pause.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	# Streamed tile format (long caves): tiles load while you fly, near ones in more detail.
+	if _use_tiles():
+		streamer = TileStreamerScript.new()
+		streamer.name = "Tiles"
+		add_child(streamer)
+		if streamer.open(cave["folder"]):
+			streamer.camera = camera
+			for arg in OS.get_cmdline_user_args():
+				if arg.begins_with("--tile-budget="):   # MB of video memory for tiles (testing)
+					streamer.budget_bytes = int(float(arg.trim_prefix("--tile-budget=")) * 1e6)
+			_place_camera()
+			streamer.base_ready.connect(_on_tiles_ready, CONNECT_ONE_SHOT)
+			return
+		streamer.queue_free()
+		streamer = null
 	# Read the file on a background thread so the "Loading" text stays responsive.
 	var path: String = cave["folder"].path_join(cave.get("model", "game/cave.glb"))
 	_thread = Thread.new()
 	_thread.start(_read_gltf.bind(path))
+
+
+func _use_tiles() -> bool:
+	if cave.has("_model_bytes") or "--no-tiles" in OS.get_cmdline_user_args():
+		return false
+	return FileAccess.file_exists(String(cave.get("folder", "")).path_join("game/tiles.json"))
+
+
+func _on_tiles_ready() -> void:
+	set_lit(lit)
+	_status.visible = false
+	_hud.visible = true
+	_loaded = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_on_mode_changed(camera.mode)
+	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: switch flight mode", 6.0)
+	loaded.emit()
 
 
 ## G switches between the two lighting modes.

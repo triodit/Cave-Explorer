@@ -12,6 +12,8 @@ extends Node
 ##   --test-open=FILE.cave       open a .cave file the way a player would, load it, then quit
 ##   (A .cave path given as a normal argument, e.g. "Open with" or a file association,
 ##    is opened and played straight away.)
+##   --test-fly=ID [--path=FILE] [--speed=M_PER_S]   fly the camera along a path (x,y,z per line)
+##                                and print frame times, memory and tile loads, then quit
 ##   --test-run=ID:FOLDER         open cave ID, try both flight modes and both lighting modes,
 ##                                save screenshots and print frame rates, then quit
 
@@ -53,6 +55,15 @@ func _ready() -> void:
 					_single_shot(cave, spec3.substr(id3.length() + 1))
 					return
 			push_error("No cave with id %s" % id3)
+			get_tree().quit(1)
+			return
+		if arg.begins_with("--test-fly="):
+			var id4 := arg.trim_prefix("--test-fly=")
+			for cave in CaveLibrary.find_caves():
+				if cave.get("id", "") == id4:
+					_test_fly(cave)
+					return
+			push_error("No cave with id %s" % id4)
 			get_tree().quit(1)
 			return
 		if arg.begins_with("--test-run="):
@@ -198,6 +209,14 @@ func _single_shot(cave: Dictionary, file: String) -> void:
 	view.hide_overlay()
 	if flashlight:
 		view.set_lit(false)
+	if view.streamer:
+		var ts := Time.get_ticks_msec()
+		await _wait(0.2)
+		while not view.streamer._settled_sent:
+			await get_tree().process_frame
+		print("tiles settled after %.1f s more: levels [none, L0, L1, L2] = %s, %d loads, avg %.0f ms per load (worker)" % [
+			(Time.get_ticks_msec() - ts) / 1000.0, str(view.streamer.level_counts()), view.streamer.stats["loads"],
+			view.streamer.stats["load_ms"] / maxf(view.streamer.stats["loads"], 1)])
 	await _wait(1.5)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	print("fps: %.0f" % await _measure_fps(3.0))
@@ -289,4 +308,73 @@ func _test_unlock(spec: String) -> void:
 	var view := _open_cave(u[1])
 	await view.loaded
 	print("%s loaded from memory; files on disk: %s" % [r[0], DirAccess.get_files_at(CaveStore.USER_CAVES.path_join(r[0]))])
+	get_tree().quit(0)
+
+
+# ---- fly-through test (streaming) -------------------------------------------
+
+func _test_fly(cave: Dictionary) -> void:
+	var path_file := ""
+	var speed := 4.0
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--path="):
+			path_file = arg.trim_prefix("--path=")
+		elif arg.begins_with("--speed="):
+			speed = float(arg.trim_prefix("--speed="))
+	var pts := PackedVector3Array()
+	for line in FileAccess.get_file_as_string(path_file).split("\n", false):
+		var v := line.split_floats(",")
+		if v.size() == 3:
+			pts.append(Vector3(v[0], v[1], v[2]))
+	cave = cave.duplicate()
+	cave["start_position"] = [pts[0].x, pts[0].y, pts[0].z]
+	var d0 := (pts[1] - pts[0]).normalized()
+	cave["start_look"] = [d0.x, d0.y, d0.z]
+	var t0 := Time.get_ticks_msec()
+	var view := _open_cave(cave)
+	await view.loaded
+	print("load time: %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
+	view.hide_overlay()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var cam: Camera3D = view.camera
+	cam.set_process(false)       # we steer it
+	cam.set_process_input(false)
+	var total := 0.0
+	for i in range(1, pts.size()):
+		total += pts[i].distance_to(pts[i - 1])
+	var frames := PackedFloat32Array()
+	var vram_peak := 0
+	var seg := 0
+	var along := 0.0
+	var last := Time.get_ticks_usec()
+	var start := last
+	while seg < pts.size() - 1:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		var dt := (now - last) / 1e6
+		last = now
+		frames.append(dt * 1000.0)
+		along += speed * dt
+		while seg < pts.size() - 1 and along > pts[seg].distance_to(pts[seg + 1]):
+			along -= pts[seg].distance_to(pts[seg + 1])
+			seg += 1
+		if seg >= pts.size() - 1:
+			break
+		var dir := (pts[seg + 1] - pts[seg]).normalized()
+		var p := pts[seg] + dir * along
+		cam.global_position = p
+		if absf(dir.dot(Vector3.UP)) < 0.98:
+			cam.look_at(p + dir, Vector3.UP)
+		vram_peak = maxi(vram_peak, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED))
+	var secs := (Time.get_ticks_usec() - start) / 1e6
+	var sorted := frames.duplicate()
+	sorted.sort()
+	var n := sorted.size()
+	print("flew %.0f m in %.1f s: %d frames, avg %.0f fps, median %.2f ms, 99%% %.2f ms, worst %.1f ms, frames over 16.7 ms: %d, peak video memory %.0f MB" % [
+		total, secs, n, n / secs, sorted[n / 2], sorted[int(n * 0.99)], sorted[n - 1],
+		sorted.size() - sorted.bsearch(16.7), vram_peak / 1e6])
+	if view.streamer:
+		print("tiles: %d loads, avg %.0f ms per load (worker), now [none, L0, L1, L2] = %s, budget use %.0f MB" % [
+			view.streamer.stats["loads"], view.streamer.stats["load_ms"] / maxf(view.streamer.stats["loads"], 1),
+			str(view.streamer.level_counts()), view.streamer.used_bytes / 1e6])
 	get_tree().quit(0)

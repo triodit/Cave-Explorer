@@ -1,0 +1,293 @@
+extends Node3D
+## Streams a tiled cave (format "tiles-v1", made by pipeline/tile_cave.py) while you fly.
+##
+## The cave is cut into tiles; each tile has 3 detail levels. For every tile we pick the
+## coarsest level whose shape error would look smaller than about 1.5 pixels from where
+## the camera is, load it on a worker thread (read from game/tiles.bin, inflate, decode the
+## WebP textures, block-compress them for the GPU), and swap it in when ready. Tiles far
+## away are dropped. A memory budget keeps the total in check: if the wanted set does not
+## fit, the farthest tiles get coarser first. So the length of the cave does not change
+## memory use or frame rate.
+##
+## Meshes are handed to the renderer as raw bytes: positions are 16-bit numbers inside the
+## tile's box, turned into floats by an Image conversion (fast, native code) and placed by
+## the tile's transform (offset + scale). No per-vertex script loops.
+
+signal base_ready      ## every tile that should show has something loaded
+signal settled         ## nothing left to load for the current view
+
+const TILE_SHADER := preload("res://shaders/cave_tile.gdshader")
+const PIXEL_ERROR := 1.5         ## allowed shape error on screen, in pixels
+const MAX_JOBS := 4              ## tiles loading at the same time
+const APPLY_PER_FRAME := 3       ## finished tiles handed to the renderer per frame
+
+var camera: Camera3D
+var budget_bytes := 1500 * 1000 * 1000   ## GPU memory for tiles (textures + meshes)
+var far_unload := 800.0          ## tiles further than this are dropped entirely
+
+var _dir: String
+var _index: Dictionary
+var _tiles: Array = []           ## per tile: Dictionary (see _make_tile)
+var _file: FileAccess
+var _file_lock := Mutex.new()
+var _done_lock := Mutex.new()
+var _done: Array = []
+var _jobs := 0
+var _task_ids: Array = []
+var _format := 0
+var _base_sent := false
+var _settled_sent := false
+var used_bytes := 0
+var stats := {"loads": 0, "load_ms": 0.0}
+
+
+func open(folder: String, index_file := "game/tiles.json") -> bool:
+	var txt := FileAccess.get_file_as_string(folder.path_join(index_file))
+	var parsed = JSON.parse_string(txt)
+	if not (parsed is Dictionary) or parsed.get("format", "") != "tiles-v1":
+		push_error("not a tiles-v1 index: " + folder.path_join(index_file))
+		return false
+	_index = parsed
+	_dir = folder
+	_file = FileAccess.open(folder.path_join(index_file.get_basename() + ".bin"), FileAccess.READ)
+	if _file == null:
+		push_error("cannot open tile data next to " + index_file)
+		return false
+	_format = _probe_format()
+	for t in _index["tiles"]:
+		_tiles.append(_make_tile(t))
+	print("tile streamer: %d tiles, %d detail levels, %.0f MB on disk" % [_tiles.size(), _index["levels"].size(), float(_index.get("bytes", 0)) / 1e6])
+	return true
+
+
+func _make_tile(t: Dictionary) -> Dictionary:
+	var lo := Vector3(t["lo"][0], t["lo"][1], t["lo"][2])
+	var hi := Vector3(t["hi"][0], t["hi"][1], t["hi"][2])
+	return {"meta": t, "box": AABB(lo, hi - lo), "cur": -1, "loading": -1, "want": -1,
+			"inst": RID(), "mesh": RID(), "mat": null, "bytes": 0}
+
+
+## The renderer's surface "format" for a mesh with positions, texture coordinates and
+## indices, taken from a tiny mesh built the normal way (so it always matches this Godot).
+func _probe_format() -> int:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	arr[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN])
+	arr[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return int(RenderingServer.mesh_get_surface(m.get_rid(), 0)["format"])
+
+
+func _process(_delta: float) -> void:
+	if camera == null or _tiles.is_empty():
+		return
+	_choose_levels()
+	_apply_finished()
+	_start_jobs()
+
+
+## Pick the wanted level for every tile from its distance to the camera.
+func _choose_levels() -> void:
+	var cam_pos := camera.global_position
+	var h := float(get_viewport().get_visible_rect().size.y)
+	var proj := h / (2.0 * tan(deg_to_rad(camera.fov) / 2.0))
+	var levels: Array = _index["levels"]
+	var order := []
+	for i in _tiles.size():
+		var tile: Dictionary = _tiles[i]
+		var box: AABB = tile["box"]
+		var d := _distance_to_box(cam_pos, box)
+		tile["dist"] = d
+		if d > far_unload:
+			tile["want"] = -1
+			continue
+		# the coarsest level whose error stays under PIXEL_ERROR on screen; full detail if none does
+		var want := 0
+		for li in range(levels.size() - 1, -1, -1):
+			var err := float(tile["meta"]["lods"][li]["error_mm"]) / 1000.0
+			if err * proj / maxf(d, 0.05) <= PIXEL_ERROR:
+				want = li
+				break
+		tile["want"] = want
+		order.append(i)
+	# memory budget: estimate the wanted set; if too big, make the farthest tiles coarser
+	var total := 0
+	for i in order:
+		total += _estimate(_tiles[i], _tiles[i]["want"])
+	if total > budget_bytes:
+		order.sort_custom(func(a, b): return _tiles[a]["dist"] > _tiles[b]["dist"])
+		for i in order:
+			var tile: Dictionary = _tiles[i]
+			while total > budget_bytes and tile["want"] < levels.size() - 1:
+				total -= _estimate(tile, tile["want"]) - _estimate(tile, tile["want"] + 1)
+				tile["want"] += 1
+			if total <= budget_bytes:
+				break
+
+
+func _estimate(tile: Dictionary, li: int) -> int:
+	if li < 0:
+		return 0
+	var l: Dictionary = tile["meta"]["lods"][li]
+	var w := int(l["tex"])
+	var hh := int(l.get("tex_h", w))
+	# two block-compressed textures (half a byte per texel, +1/3 for mipmaps) + mesh
+	return int(w * hh * 0.5 * 1.34 * 2) + int(l["verts"]) * 20 + int(l["tris"]) * 6
+
+
+func _distance_to_box(p: Vector3, b: AABB) -> float:
+	var q := p.clamp(b.position, b.end)
+	return p.distance_to(q)
+
+
+func _start_jobs() -> void:
+	if _jobs >= MAX_JOBS:
+		return
+	var cands := []
+	for i in _tiles.size():
+		var t: Dictionary = _tiles[i]
+		if t["loading"] >= 0:
+			continue
+		if t["want"] >= 0 and t["want"] != t["cur"]:
+			# tiles with nothing shown first, then by distance
+			cands.append([0 if t["cur"] < 0 else 1, t["dist"], i])
+		elif t["want"] < 0 and t["cur"] >= 0:
+			_free_tile(t)
+	cands.sort()
+	for c in cands:
+		if _jobs >= MAX_JOBS:
+			break
+		var i: int = c[2]
+		var t: Dictionary = _tiles[i]
+		t["loading"] = t["want"]
+		_jobs += 1
+		# the job gets its own copy of the level's description: worker threads must not
+		# read the shared tile dictionaries while the main thread updates them
+		var meta: Dictionary = t["meta"]["lods"][t["want"]].duplicate(true)
+		_task_ids.append(WorkerThreadPool.add_task(_load_job.bind(i, t["want"], meta), false, "tile"))
+	if cands.is_empty() and _jobs == 0:
+		if not _base_sent:
+			_base_sent = true
+			base_ready.emit()
+		if not _settled_sent:
+			_settled_sent = true
+			settled.emit()
+	elif not cands.is_empty():
+		_settled_sent = false
+
+
+## Worker thread: read, inflate and decode one tile level. No scene or renderer calls here.
+func _load_job(ti: int, li: int, l: Dictionary) -> void:
+	var t0 := Time.get_ticks_usec()
+	var p: Dictionary = l["parts"]
+	var raw: Dictionary = l["raw"]
+	var bufs := {}
+	_file_lock.lock()
+	for k in ["pos", "uv", "idx", "col", "nrm"]:
+		_file.seek(int(p[k][0]))
+		bufs[k] = _file.get_buffer(int(p[k][1]))
+	_file_lock.unlock()
+	var n := int(l["verts"])
+	var pos: PackedByteArray = bufs["pos"].decompress(int(raw["pos"]), FileAccess.COMPRESSION_DEFLATE)
+	var uv: PackedByteArray = bufs["uv"].decompress(int(raw["uv"]), FileAccess.COMPRESSION_DEFLATE)
+	var idx: PackedByteArray = bufs["idx"].decompress(int(raw["idx"]), FileAccess.COMPRESSION_DEFLATE)
+	var pimg := Image.create_from_data(n, 1, false, Image.FORMAT_RGB16, pos)
+	pimg.convert(Image.FORMAT_RGBF)
+	var uimg := Image.create_from_data(n, 1, false, Image.FORMAT_RG16, uv)
+	uimg.convert(Image.FORMAT_RGF)
+	var imgs := []
+	for k in ["col", "nrm"]:
+		var img := Image.new()
+		img.load_webp_from_buffer(bufs[k])
+		img.generate_mipmaps()
+		img.compress(Image.COMPRESS_S3TC)
+		imgs.append(img)
+	var result := {"ti": ti, "li": li, "vdata": pimg.get_data(), "adata": uimg.get_data(), "idata": idx,
+			"n": n, "icount": int(l["tris"]) * 3, "col": imgs[0], "nrm": imgs[1],
+			"ms": (Time.get_ticks_usec() - t0) / 1000.0}
+	_done_lock.lock()
+	_done.append(result)
+	_done_lock.unlock()
+
+
+func _apply_finished() -> void:
+	_done_lock.lock()
+	var batch := _done.slice(0, APPLY_PER_FRAME)
+	_done = _done.slice(APPLY_PER_FRAME)
+	_done_lock.unlock()
+	if not batch.is_empty() and _task_ids.size() > 64:
+		var still := []
+		for id in _task_ids:
+			if WorkerThreadPool.is_task_completed(id):
+				WorkerThreadPool.wait_for_task_completion(id)
+			else:
+				still.append(id)
+		_task_ids = still
+	var scenario := get_world_3d().scenario
+	for r in batch:
+		_jobs -= 1
+		var t: Dictionary = _tiles[r["ti"]]
+		t["loading"] = -1
+		if t["want"] < 0:
+			continue           # no longer needed (flew away while it loaded)
+		var l: Dictionary = t["meta"]["lods"][r["li"]]
+		var mesh := RenderingServer.mesh_create()
+		RenderingServer.mesh_add_surface(mesh, {
+			"primitive": RenderingServer.PRIMITIVE_TRIANGLES,
+			"format": _format,
+			"vertex_data": r["vdata"],
+			"attribute_data": r["adata"],
+			"vertex_count": r["n"],
+			"index_data": r["idata"],
+			"index_count": r["icount"],
+			"aabb": AABB(Vector3.ZERO, Vector3.ONE),
+		})
+		var mat := ShaderMaterial.new()
+		mat.shader = TILE_SHADER
+		mat.set_shader_parameter("albedo_tex", ImageTexture.create_from_image(r["col"]))
+		mat.set_shader_parameter("normal_tex", ImageTexture.create_from_image(r["nrm"]))
+		RenderingServer.mesh_surface_set_material(mesh, 0, mat.get_rid())
+		var inst := RenderingServer.instance_create2(mesh, scenario)
+		var lo := Vector3(l["lo"][0], l["lo"][1], l["lo"][2])
+		var size := Vector3(l["size"][0], l["size"][1], l["size"][2])
+		RenderingServer.instance_set_transform(inst, global_transform * Transform3D(Basis.from_scale(size), lo))
+		_free_tile(t)
+		t["inst"] = inst
+		t["mesh"] = mesh
+		t["mat"] = mat
+		t["cur"] = r["li"]
+		t["bytes"] = _estimate(t, r["li"])
+		used_bytes += t["bytes"]
+		stats["loads"] += 1
+		stats["load_ms"] += r["ms"]
+
+
+func _free_tile(t: Dictionary) -> void:
+	if t["inst"].is_valid():
+		RenderingServer.free_rid(t["inst"])
+	if t["mesh"].is_valid():
+		RenderingServer.free_rid(t["mesh"])
+	t["inst"] = RID()
+	t["mesh"] = RID()
+	t["mat"] = null
+	used_bytes -= t["bytes"]
+	t["bytes"] = 0
+	t["cur"] = -1
+
+
+func level_counts() -> Array:
+	var c := [0, 0, 0, 0]
+	for t in _tiles:
+		c[t["cur"] + 1] += 1
+	return c       # [none, L0, L1, L2]
+
+
+func _exit_tree() -> void:
+	# let running jobs finish before the data they write to goes away
+	for id in _task_ids:
+		WorkerThreadPool.wait_for_task_completion(id)
+	_task_ids.clear()
+	for t in _tiles:
+		_free_tile(t)

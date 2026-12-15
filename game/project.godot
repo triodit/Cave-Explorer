@@ -29,6 +29,7 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
 [rendering]
+textures/vram_compression/compress_with_gpu=false
 
 ; Compatibility (OpenGL 3.3) renderer: lightest option, runs on any GPU from the
 ; last ~10 years. Lighting is a headlamp or simple even lighting (G key), which
