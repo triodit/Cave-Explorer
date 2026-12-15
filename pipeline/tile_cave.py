@@ -331,7 +331,9 @@ def atlas_and_bake(low, hi_scene, hi_N, hi_C, hi_T, texel):
     col = np.einsum("ij,ijk->ik", w, hi_C[tri])
     col_img = np.zeros((size * size, 3), np.uint8)
     nrm_img = np.full((size * size, 3), 128, np.uint8)
-    col_img[M] = np.clip(np.round(linear_to_srgb(col) * 255), 0, 255)
+    # same brightening as the game's shader for the older models (cave_rock.gdshader: power
+    # 1/2.2), not the exact sRGB curve, which differs in dark rock (Joint Mitnor looked 10% darker)
+    col_img[M] = np.clip(np.round(np.power(np.clip(col, 0, 1), 1 / 2.2) * 255), 0, 255)
     nrm_img[M] = np.clip(np.round((nrm * 0.5 + 0.5) * 255), 0, 255)
     # Open3D's bake puts v = 0 on the LAST row; the atlas only uses rows up to `height`
     # from there, so keep those rows and give Godot-style coordinates (v = 0 on the top row).
