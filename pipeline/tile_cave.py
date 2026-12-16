@@ -339,6 +339,14 @@ def atlas_and_bake(low, hi_scene, hi_N, hi_C, hi_T, texel):
     # from there, so keep those rows and give Godot-style coordinates (v = 0 on the top row).
     col_img = col_img.reshape(size, size, 3)[size - height:]
     nrm_img = nrm_img.reshape(size, size, 3)[size - height:]
+    # spread each chart's colour into the empty space around it: the game's mipmaps blend
+    # neighbouring texels, and empty (black) texels there showed as dark lines along seams
+    m = M.reshape(size, size)[size - height:]
+    if m.any() and not m.all():
+        from scipy.ndimage import distance_transform_edt
+        iy, ix = distance_transform_edt(~m, return_distances=False, return_indices=True)
+        col_img = col_img[iy, ix]
+        nrm_img = nrm_img[iy, ix]
     uvs = uvs.copy()
     uvs[..., 1] = 1.0 - uvs[..., 1] * size / height
     info["fill_pct"] = round(float(M.reshape(size, size)[size - height:].mean()) * 100, 1)

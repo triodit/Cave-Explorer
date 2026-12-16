@@ -47,12 +47,16 @@ sys.path.insert(0, str(HERE))
 import tile_cave as tc     # noqa: E402
 
 DEFAULT_CAVES_ROOT = Path(r"D:\CaveGame\caves")
-WORK_ROOT = Path(r"D:\CaveGame\work\raw_tiles")
+WORK_ROOT = Path(os.environ.get("RAW_TILES_WORK", r"D:\CaveGame\work\raw_tiles"))
 PDAL = Path(sys.executable).parent / "Library" / "bin" / "pdal.exe"
 BLOCK = 10.0          # metres, core size of a block (all three axes)
 BUFFER = 0.5          # overlap read around each block
-SKIRT = 0.05          # surface kept past the block edge, so neighbours overlap (no cracks)
-FILL = 0.10           # keep surface up to this far from real points: bridges gaps up to ~20 cm
+SKIRT = float(os.environ.get("RAW_TILES_SKIRT", "0.05"))   # surface kept past the block edge, so neighbours overlap (no cracks)
+PROPAGATE_K = int(os.environ.get("RAW_TILES_PROPAGATE_K", "16"))  # smooth normal orientation before meshing (0 = off)
+PROPAGATE_VOXEL = float(os.environ.get("RAW_TILES_PROPAGATE_VOXEL", "0.03"))   # thin to this spacing for the propagation
+MIN_VOXEL = float(os.environ.get("RAW_TILES_MIN_VOXEL", "0"))     # coarsest allowed mesh grid floor, metres (0 = point spacing)
+PIECE_SKIRT = float(os.environ.get("RAW_TILES_PIECE_SKIRT", "0.05"))   # overlap between pieces of one cube
+FILL = float(os.environ.get("RAW_TILES_FILL", "0.10"))          # keep surface up to this far from real points: bridges gaps up to ~20 cm
 INVENTED = 0.03       # surface farther than this from any point counts as "filled" in the report
 
 
@@ -170,6 +174,37 @@ def orient_inward(pcd, q_voxel=0.12, k=48):
     pcd.normals = o3d.utility.Vector3dVector(nrm)
 
 
+def orient_smooth(pcd, P):
+    # The cave-facing vote above gets the side right on average, but ~10% of points end up
+    # facing the opposite way to their neighbours; Poisson then wraps the wall in a thin
+    # closed sheet with see-through tunnels (the pinholes). Propagating the orientation
+    # smoothly from point to point removes them; then each connected piece takes the side
+    # most of its points voted for.
+    # Done on a thinned copy (PROPAGATE_VOXEL) for speed, then copied to every point.
+    vote = np.asarray(pcd.normals).copy()
+    sub = pcd.voxel_down_sample(PROPAGATE_VOXEL) if PROPAGATE_VOXEL > 0 else pcd
+    Ps = np.asarray(sub.points)
+    _, near = cKDTree(Ps).query(P, k=1, workers=-1)
+    # thinned normals re-estimated, seeded with the cave vote, then propagated smoothly
+    sub.estimate_normals(o3d.geometry.KDTreeSearchParamKNN(30))
+    sv = np.zeros((len(Ps), 3)); np.add.at(sv, near, vote)
+    sn = np.asarray(sub.normals).copy(); sn[np.einsum("ij,ij->i", sn, sv) < 0] *= -1
+    sub.normals = o3d.utility.Vector3dVector(sn)
+    sub.orient_normals_consistent_tangent_plane(PROPAGATE_K)
+    sn = np.asarray(sub.normals).copy()
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    dk, nb = cKDTree(Ps).query(Ps, k=PROPAGATE_K, workers=-1)
+    ok = dk < 0.10
+    rows = np.repeat(np.arange(len(Ps)), PROPAGATE_K)[ok.ravel()]
+    ncomp, comp = connected_components(coo_matrix((np.ones(len(rows)), (rows, nb.ravel()[ok.ravel()])), shape=(len(Ps), len(Ps))), directed=False)
+    agree = np.bincount(comp, weights=np.einsum("ij,ij->i", sn, sv), minlength=ncomp)
+    sn[agree[comp] < 0] *= -1
+    nrm = vote.copy()
+    nrm[np.einsum("ij,ij->i", nrm, sn[near]) < 0] *= -1
+    pcd.normals = o3d.utility.Vector3dVector(nrm)
+
+
 def mesh_cube(P, Cc, core_lo, core_hi, report):
     """Surface for the points P (core cube + overlap). Returns V, N, C, T clipped to the core + skirt."""
     pcd = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(P))
@@ -185,8 +220,10 @@ def mesh_cube(P, Cc, core_lo, core_hi, report):
     spacing = float(np.median(dd[dd > 1e-4])) if (dd > 1e-4).any() else 0.01   # ignore duplicate points
     pcd.estimate_normals(o3d.geometry.KDTreeSearchParamKNN(30))
     orient_inward(pcd)
+    if PROPAGATE_K:
+        orient_smooth(pcd, P)
     ext = float((P.max(0) - P.min(0)).max())
-    depth = int(np.clip(math.ceil(math.log2(ext / max(spacing, 0.002))), 7, 12))
+    depth = int(np.clip(math.ceil(math.log2(ext / max(spacing, MIN_VOXEL, 0.002))), 7, 12))
     mesh, dens = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(pcd, depth=depth, n_threads=4)
     tree = cKDTree(P)
     V = np.asarray(mesh.vertices)
@@ -280,6 +317,16 @@ def mesh_column(block: Path, cid: str, profile: dict):
         t0x = float(np.clip(spacing / 2, profile["min_texel"], 0.010))
         levels = [{"error": e0 * 3 ** k, "texel": t0x * 3 ** k} for k in range(3)]
         pieces = tc.split_for_texture(V, T, levels[0]["texel"])
+        if len(pieces) > 1 and PIECE_SKIRT > 0:
+            # pieces of one cube meet edge to edge and each is simplified and stored on its own;
+            # let each piece overlap its neighbours a little so they cannot open up at the seam.
+            cen = V[T].mean(1)
+            grown = []
+            for tri_idx in pieces:
+                lo = cen[tri_idx].min(0) - PIECE_SKIRT
+                hi = cen[tri_idx].max(0) + PIECE_SKIRT
+                grown.append(np.flatnonzero(np.all((cen >= lo) & (cen <= hi), axis=1)))
+            pieces = grown
         for pi, tri_idx in enumerate(pieces):
             Tp = T[tri_idx]
             used, Tn = np.unique(Tp.reshape(-1), return_inverse=True)
