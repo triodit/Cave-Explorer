@@ -57,6 +57,9 @@ func _ready() -> void:
 			push_error("No cave with id %s" % id3)
 			get_tree().quit(1)
 			return
+		if arg.begins_with("--probe-textures="):
+			_probe_textures(arg.trim_prefix("--probe-textures="))
+			return
 		if arg.begins_with("--test-fly="):
 			var id4 := arg.trim_prefix("--test-fly=")
 			for cave in CaveLibrary.find_caves():
@@ -383,4 +386,15 @@ func _test_fly(cave: Dictionary) -> void:
 		print("pop-in: near tiles (< 30 m) missing for %.2f tile-seconds, coarser than wanted for %.1f tile-seconds; slowest level update %.2f ms" % [
 			st["hole_s"], st["coarse_s"], st["update_ms_max"]])
 		print("slowest per-frame steps: apply %.2f ms, start %.2f ms, free %.2f ms" % [st.get("apply_ms_max", 0), st.get("start_ms_max", 0), st.get("free_ms_max", 0)])
+	get_tree().quit(0)
+
+
+## Diagnostic: can this build block-compress textures for the GPU? (prints and quits)
+func _probe_textures(file: String) -> void:
+	print("renderer: ", RenderingServer.get_current_rendering_method(), "  exported: ", OS.has_feature("template"))
+	var img := Image.load_from_file(file)
+	img.generate_mipmaps()
+	var t0 := Time.get_ticks_msec()
+	var err := img.compress(Image.COMPRESS_S3TC)
+	print("compress: %s, compressed %s, %d ms" % [error_string(err), img.is_compressed(), Time.get_ticks_msec() - t0])
 	get_tree().quit(0)

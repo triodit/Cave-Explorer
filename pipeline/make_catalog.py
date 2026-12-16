@@ -34,13 +34,15 @@ def main() -> None:
     ap.add_argument("--caves-root", type=Path, default=DEFAULT_CAVES_ROOT)
     ap.add_argument("--dist", type=Path, default=DEFAULT_DIST)
     ap.add_argument("--out", type=Path, default=None, help="default: dist/catalog.json")
+    ap.add_argument("--packs", default="caves",
+                    help="folder in dist with the packs: caves (model format) or caves-tiles (streamed tiles)")
     a = ap.parse_args()
     base = a.base_url or json.loads((HERE / "release.json").read_text(encoding="utf-8"))["base_url"]
     if not base.endswith("/"):
         base += "/"
 
     newest: dict[str, dict] = {}
-    for f in sorted((a.dist / "caves").glob("*-v*.json")):
+    for f in sorted((a.dist / a.packs).glob("*-v*.json")):
         info = json.loads(f.read_text(encoding="utf-8"))
         if info["id"] not in newest or info["version"] > newest[info["id"]]["version"]:
             newest[info["id"]] = info
@@ -49,6 +51,13 @@ def main() -> None:
     for cid, info in sorted(newest.items()):
         meta_path = a.caves_root / cid / "cave.json"
         meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        tiles_path = a.caves_root / cid / "game" / "tiles.json"
+        if info.get("format") == "tiles-v1" and tiles_path.exists():
+            # streamed tiles: counts from the tile index (full detail = level 0)
+            tiles = json.loads(tiles_path.read_text())["tiles"]
+            meta = dict(meta, triangle_count=sum(t["lods"][0]["tris"] for t in tiles),
+                        triangle_count_all_lods=sum(l["tris"] for t in tiles for l in t["lods"]),
+                        chunk_count=len(tiles))
         caves.append({
             "id": cid,
             "name": meta.get("name", cid),
@@ -66,6 +75,7 @@ def main() -> None:
             "triangle_count": meta.get("triangle_count", 0),
             "triangle_count_all_lods": meta.get("triangle_count_all_lods", 0),
             "chunk_count": meta.get("chunk_count", 1),
+            **({"format": info["format"]} if info.get("format") else {}),
         })
     catalog = {
         "format": CATALOG_FORMAT,

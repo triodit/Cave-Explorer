@@ -13,6 +13,8 @@ For every cave folder D:\\CaveGame\\caves\\<id>\\ this writes into dist\\caves\\
 
 --tiles packs the streamed tile format instead (game\\tiles.json + tiles.bin, made by
 tile_cave.py) into dist\\caves-tiles\\.
+It uses game\\tiles.gpu.json + tiles.gpu.bin (GPU-ready textures, made by tiles_to_gpu.gd)
+when present, packed under the usual names.
 
 Never includes raw\\ or master\\ data. The version comes from "version" in
 cave.json (default 1); bump it when you rebuild a cave so players get "Update available".
@@ -92,8 +94,14 @@ def package(cave_dir: Path, out_dir: Path, password: str = "", public_thumb: boo
     thumb = cave_dir / meta.get("thumbnail", "thumb.png")
     if tiles:
         # streamed tile format (tile_cave.py): tiles.json + tiles.bin instead of the .glb model
-        parts = [("game/tiles.json", cave_dir / "game" / "tiles.json"),
-                 ("game/tiles.bin", cave_dir / "game" / "tiles.bin")]
+        # GPU-ready textures (tiles_to_gpu.gd) when made: exported games cannot compress
+        # textures themselves, so these keep video memory low; else the WebP originals
+        g = cave_dir / "game"
+        stem = "tiles.gpu" if (g / "tiles.gpu.json").exists() and (g / "tiles.gpu.bin").exists() else "tiles"
+        if stem == "tiles":
+            print(f"  note: {cid} has no GPU-ready textures (run tiles_to_gpu.gd); packing WebP tiles")
+        parts = [("game/tiles.json", g / f"{stem}.json"),
+                 ("game/tiles.bin", g / f"{stem}.bin")]
         meta = {k: v for k, v in meta.items() if k not in ("model", "lod_ranges")}
         meta["format"] = "tiles-v1"
     else:

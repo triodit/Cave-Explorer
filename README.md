@@ -8,14 +8,19 @@
 
 ## Download the beta
 
-**[Cave Explorer v0.1.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.1.0-beta)**
+**[Cave Explorer v0.2.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.2.0-beta)** (37 MB)
 
 Unzip it anywhere and run `CaveExplorer.exe`. The game itself is small: you download only
 the caves you want, from inside the game.
 
 - Windows 10 or 11, 64-bit
 - A basic dedicated graphics card (integrated graphics may struggle with the big caves)
-- Some caves are big downloads (from 5 MB up to about 600 MB)
+- Cave downloads range from 1 MB to about 815 MB (all 7 beta caves together: 1.2 GB)
+
+New in 0.2: caves stream in tiles as you fly, so they open in under a second and use far less
+video memory. `.cave` files from 0.1 still open. The older
+[v0.1.0-beta](https://github.com/triodit/Cave-Explorer/releases/tag/v0.1.0-beta) keeps working
+with its own cave downloads.
 
 This is a beta. Expect rough edges, and please tell us what you find (see "Get in touch" below).
 
@@ -106,6 +111,7 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
   password protected) and `make_catalog.py` writes the cave list the game downloads.
   See [pipeline/README.md](pipeline/README.md).
 - `game/`: Godot 4.8 project (Compatibility renderer). Open `game/project.godot` in Godot 4.8.
-  The public cave list is `catalog/catalog.json`; more lists can be added in the
+  The public cave list is `catalog/catalog-v2.json` (streamed tile packs, release `caves-v2`;
+  `catalog/catalog.json` stays for v0.1); more lists can be added in the
   `cave_explorer/catalog_urls` setting. Private group catalogs are a planned feature.
 - Scan data, cave packs and builds are never committed (see `.gitignore`).

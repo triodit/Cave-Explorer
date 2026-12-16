@@ -23,7 +23,7 @@ const MAX_JOBS := 4              ## tiles loading at the same time
 const APPLY_PER_FRAME := 3       ## finished tiles handed to the renderer per frame
 
 var camera: Camera3D
-var budget_bytes := 1500 * 1000 * 1000   ## GPU memory for tiles (textures + meshes)
+var budget_bytes := 2500 * 1000 * 1000   ## GPU memory for tiles (textures + meshes)
 var far_unload := 400.0          ## tiles further than this are dropped entirely
 var base_radius := 40.0          ## "ready to fly" once every tile this close has something loaded
 const CELL := 32.0               ## spatial grid for finding nearby tiles quickly
@@ -41,6 +41,7 @@ var _done: Array = []
 var _jobs := 0
 var _task_ids: Array = []
 var _format := 0
+var _can_compress := true        ## exported games cannot block-compress at run time (editor-only encoder)
 var _base_sent := false
 var _settled_sent := false
 var used_bytes := 0
@@ -53,6 +54,7 @@ var _to_free: Array = []
 var _vel := Vector3.ZERO          ## smoothed camera velocity, to load ahead of where you fly
 var _prev_pos := Vector3(INF, INF, INF)
 const LOOK_AHEAD := 1.5           ## seconds
+const UPLOAD_MS := 3.0
 
 
 func open(folder: String, index_file := "game/tiles.json") -> bool:
@@ -77,6 +79,11 @@ func _setup(parsed) -> bool:
 		return false
 	_index = parsed
 	_format = _probe_format()
+	# the block-texture encoder exists only in editor builds; exported games rely on packs
+	# made with GPU-ready textures (tiles_to_gpu.gd), else keep textures uncompressed
+	_can_compress = not OS.has_feature("template")
+	if not _can_compress and not _index.get("textures", "").begins_with("bc"):
+		print("tile streamer: this cave has WebP textures; kept uncompressed on the GPU")
 	for t in _index["tiles"]:
 		_tiles.append(_make_tile(t))
 	# each tile goes into every grid cell its box touches
@@ -220,8 +227,14 @@ func _estimate(tile: Dictionary, li: int) -> int:
 	var l: Dictionary = tile["meta"]["lods"][li]
 	var w := int(l["tex"])
 	var hh := int(l.get("tex_h", w))
-	# two block-compressed textures (half a byte per texel, +1/3 for mipmaps) + mesh
-	return int(w * hh * 0.5 * 1.34 * 2) + int(l["verts"]) * 20 + int(l["tris"]) * 6
+	# two textures (+1/3 for mipmaps): block-compressed half a byte per texel, else 3 bytes + mesh
+	# (uncompressed: colour 3 bytes per texel, detail map at a quarter of the texels)
+	var tex_bytes := w * hh * 3.0 * 1.25
+	if l.has("gpu"):
+		tex_bytes = w * hh * (1.0 if l["gpu"]["col"][2] == "bc7" else 0.5) * 2.0
+	elif _can_compress:
+		tex_bytes = w * hh * 0.5 * 2.0
+	return int(tex_bytes * 1.34) + int(l["verts"]) * 20 + int(l["tris"]) * 6
 
 
 func _distance_to_box(p: Vector3, b: AABB) -> float:
@@ -301,11 +314,26 @@ func _load_job(ti: int, li: int, l: Dictionary) -> void:
 	var uimg := Image.create_from_data(n, 1, false, Image.FORMAT_RG16, uv)
 	uimg.convert(Image.FORMAT_RGF)
 	var imgs := []
+	var gpu: Dictionary = l.get("gpu", {})
 	for k in ["col", "nrm"]:
+		if gpu.has(k):
+			# already block-compressed for the GPU (tiles_to_gpu.gd): unpack and use as is
+			var g: Array = gpu[k]
+			var data: PackedByteArray = bufs[k].decompress(int(g[3]), FileAccess.COMPRESSION_ZSTD)
+			imgs.append(Image.create_from_data(int(g[0]), int(g[1]), true,
+					Image.FORMAT_BPTC_RGBA if g[2] == "bc7" else Image.FORMAT_DXT1, data))
+			continue
 		var img := Image.new()
 		img.load_webp_from_buffer(bufs[k])
+		if img.get_format() != Image.FORMAT_RGB8:
+			img.convert(Image.FORMAT_RGB8)
+		if not _can_compress and k == "nrm":
+			# uncompressed on the GPU: the detail map at half size keeps video memory near
+			# the old models' (shape detail is mostly in the mesh up close anyway)
+			img.resize(maxi(img.get_width() / 2, 1), maxi(img.get_height() / 2, 1), Image.INTERPOLATE_BILINEAR)
 		img.generate_mipmaps()
-		img.compress(Image.COMPRESS_S3TC)
+		if _can_compress:
+			img.compress(Image.COMPRESS_S3TC)
 		imgs.append(img)
 	var result := {"ti": ti, "li": li, "vdata": pimg.get_data(), "adata": uimg.get_data(), "idata": idx,
 			"n": n, "icount": int(l["tris"]) * 3, "col": imgs[0], "nrm": imgs[1],
@@ -317,8 +345,24 @@ func _load_job(ti: int, li: int, l: Dictionary) -> void:
 
 func _apply_finished() -> void:
 	_done_lock.lock()
-	var batch := _done.slice(0, APPLY_PER_FRAME)
-	_done = _done.slice(APPLY_PER_FRAME)
+	# Upload in small steps, at most ~UPLOAD_MS of work per frame (always one step): a big
+	# 4096 texture takes ~6 ms to hand to the GPU, so a level's colour map, detail map and
+	# mesh go up in separate steps, and frames stay short while flying fast.
+	var batch := []
+	var t_start := Time.get_ticks_usec()
+	var steps := 0
+	while not _done.is_empty() and (steps == 0 or Time.get_ticks_usec() - t_start < UPLOAD_MS * 1000):
+		var r: Dictionary = _done[0]
+		var t0: Dictionary = _tiles[r["ti"]]
+		if t0["want"] < 0:
+			batch.append(_done.pop_front())     # no longer needed: drop without uploading
+		elif not r.has("tex_col"):
+			r["tex_col"] = ImageTexture.create_from_image(r["col"])
+		elif not r.has("tex_nrm"):
+			r["tex_nrm"] = ImageTexture.create_from_image(r["nrm"])
+		else:
+			batch.append(_done.pop_front())
+		steps += 1
 	_done_lock.unlock()
 	if not batch.is_empty() and _task_ids.size() > 64:
 		var still := []
@@ -349,8 +393,8 @@ func _apply_finished() -> void:
 		})
 		var mat := ShaderMaterial.new()
 		mat.shader = TILE_SHADER
-		mat.set_shader_parameter("albedo_tex", ImageTexture.create_from_image(r["col"]))
-		mat.set_shader_parameter("normal_tex", ImageTexture.create_from_image(r["nrm"]))
+		mat.set_shader_parameter("albedo_tex", r["tex_col"])
+		mat.set_shader_parameter("normal_tex", r["tex_nrm"])
 		RenderingServer.mesh_surface_set_material(mesh, 0, mat.get_rid())
 		var inst := RenderingServer.instance_create2(mesh, scenario)
 		var lo := Vector3(l["lo"][0], l["lo"][1], l["lo"][2])

@@ -110,6 +110,15 @@ coarser, loaded in the background within a video-memory budget, so a long cave c
 same memory and frame rate as a short one. Start the game with `-- --no-tiles` to compare with
 the old model, or `-- --test-fly=<id> --path=points.txt` to time a fly-through.
 
+Before packing for players, make GPU-ready textures (exported games cannot block-compress
+textures themselves; without this a cave takes several times the video memory):
+
+    Godot_v4.8-stable_win64_console.exe --headless --script tiles_to_gpu.gd -- D:\CaveGame\caves\<id>
+
+This writes game\tiles.gpu.json + tiles.gpu.bin (BC1 textures with mipmaps, about 2x the WebP
+size). `package_cave.py --tiles` packs those when present, then
+`make_catalog.py --packs caves-tiles --out ..\catalog\catalog-v2.json` lists them.
+
     python package_cave.py <cave-id> --tiles [--password]
 
 packs the tile format into dist\caves-tiles\ (kept apart from the published packs).
