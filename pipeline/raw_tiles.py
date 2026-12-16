@@ -73,16 +73,22 @@ def to_game(xyz, up):
     return np.column_stack([xyz[:, 0], xyz[:, 2], -xyz[:, 1]])
 
 
+def srgb_to_linear(c):
+    c = np.clip(c, 0, 1)
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
 def colours(arr, frame):
     names = arr.dtype.names
     if frame["colour"] == "rgb" and all(n in names for n in ("Red", "Green", "Blue")):
         rgb = np.column_stack([arr["Red"], arr["Green"], arr["Blue"]]).astype(np.float64)
-        return rgb / (65535.0 if frame.get("rgb16", True) else 255.0)
+        return srgb_to_linear(rgb / (65535.0 if frame.get("rgb16", True) else 255.0))
     if frame["colour"] == "intensity" and "Intensity" in names:
         i = arr["Intensity"].astype(np.float64)
         g = np.clip((i - frame["intensity_lo"]) / max(frame["intensity_hi"] - frame["intensity_lo"], 1e-9), 0, 1)
         g = 0.30 + 0.55 * g      # same grey mapping as process_cave.py
-        return np.column_stack([g, g * 0.97, g * 0.92])
+        # process_cave stores colours linear (glTF); tile_cave bakes from that, so do the same
+        return srgb_to_linear(np.column_stack([g, g * 0.97, g * 0.92]))
     return np.full((len(arr), 3), 0.62)
 
 
