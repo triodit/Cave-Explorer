@@ -317,6 +317,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_H:
 			_hud.visible = not _hud.visible
 			_credit.visible = _hud.visible
+		KEY_F3:
+			_toggle_perf()
 
 
 ## Hide HUD, credit and help text (used for clean comparison pictures).
@@ -367,3 +369,48 @@ func _exit_tree() -> void:
 	if _thread and _thread.is_started():
 		_thread.wait_to_finish()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+## F3: frame rate, frame time, video memory, game memory and tiles in use (for comparing engines).
+var _perf: Label = null
+var _perf_worst := 0.0
+var _perf_t := 0.0
+
+
+func _toggle_perf() -> void:
+	if _perf == null:
+		_perf = Label.new()
+		_perf.add_theme_font_size_override("font_size", 18)
+		_perf.add_theme_color_override("font_color", Color(0.6, 1.0, 0.6))
+		_perf.add_theme_color_override("font_outline_color", Color.BLACK)
+		_perf.add_theme_constant_override("outline_size", 6)
+		_perf.position = Vector2(20, 60)
+		_perf.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var layer := CanvasLayer.new()
+		layer.layer = 50
+		layer.add_child(_perf)
+		add_child(layer)
+		_perf.visible = false
+	_perf.visible = not _perf.visible
+
+
+func _process(delta: float) -> void:
+	if _perf == null or not _perf.visible:
+		return
+	_perf_worst = maxf(_perf_worst, delta * 1000.0)
+	_perf_t += delta
+	if _perf_t < 0.25:
+		return
+	_perf_t = 0.0
+	var vram := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1e6
+	var ram := OS.get_static_memory_usage() / 1e6
+	var txt := "%d fps   %.1f ms   worst (last 1/4 s) %.1f ms\nvideo memory %d MB   game memory %d MB" % [
+		Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1.0), _perf_worst, vram, ram]
+	if streamer != null:
+		var c := [0, 0, 0, 0]
+		for i in streamer._active:
+			c[int(streamer._tiles[i]["cur"]) + 1] += 1
+		txt += "\ntiles shown: full %d / medium %d / coarse %d  (of %d)   tile budget %d of %d MB" % [
+			c[1], c[2], c[3], streamer._tiles.size(), streamer.used_bytes / 1000000, streamer.budget_bytes / 1000000]
+	_perf.text = txt
+	_perf_worst = 0.0

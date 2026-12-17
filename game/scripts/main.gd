@@ -14,6 +14,7 @@ extends Node
 ##    is opened and played straight away.)
 ##   --test-fly=ID [--path=FILE] [--speed=M_PER_S]   fly the camera along a path (x,y,z per line)
 ##                                and print frame times, memory and tile loads, then quit
+##   --play=ID                    open cave ID straight away and play it (no menu)
 ##   --test-run=ID:FOLDER         open cave ID, try both flight modes and both lighting modes,
 ##                                save screenshots and print frame rates, then quit
 
@@ -59,6 +60,16 @@ func _ready() -> void:
 			return
 		if arg.begins_with("--probe-textures="):
 			_probe_textures(arg.trim_prefix("--probe-textures="))
+			return
+		if arg.begins_with("--play="):
+			var id5 := arg.trim_prefix("--play=")
+			for cave in CaveLibrary.find_caves():
+				if cave.get("id", "") == id5:
+					_show_menu()
+					_open_cave(cave)
+					return
+			push_error("No cave with id %s" % id5)
+			_show_menu()
 			return
 		if arg.begins_with("--test-fly="):
 			var id4 := arg.trim_prefix("--test-fly=")

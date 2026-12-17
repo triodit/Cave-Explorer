@@ -51,6 +51,15 @@ var _active := {}                ## tile index -> true: tiles wanted, shown or l
 var _last_pos := Vector3(INF, INF, INF)
 var _frame := 0
 var _to_free: Array = []
+var _pass: Array = []            ## tiles still to look at in the current level pass
+var _pass_i := 0
+var _pass_order: Array = []      ## Vector2(distance, tile) of tiles wanted in this pass
+const CHOOSE_MS := 1.5           ## time per frame for working through a level pass
+const NEAR_EVERY := 48.0         ## tiles this close are re-checked on every update
+const COARSE_FROM := 0.75        ## share of the budget filled at full wanted detail, nearest first
+const NEW_SHARE := 0.92          ## tiles not yet shown may only be loaded within this share of it
+var _jobs_dirty := true          ## re-scan for tiles to load only after a level update or a finished load
+var _book_dt := 0.0
 var _vel := Vector3.ZERO          ## smoothed camera velocity, to load ahead of where you fly
 var _prev_pos := Vector3(INF, INF, INF)
 const LOOK_AHEAD := 1.5           ## seconds
@@ -132,7 +141,7 @@ func _process(delta: float) -> void:
 		if v.length() < 200.0:        # ignore teleports
 			_vel = _vel.lerp(v, clampf(delta * 4.0, 0.0, 1.0))
 	_prev_pos = pos
-	if _frame % UPDATE_EVERY == 0 or pos.distance_to(_last_pos) > 2.0:
+	if _frame % UPDATE_EVERY == 0 or pos.distance_to(_last_pos) > 2.0 or not _pass.is_empty():
 		var t0 := Time.get_ticks_usec()
 		_last_pos = pos
 		_choose_levels()
@@ -140,7 +149,9 @@ func _process(delta: float) -> void:
 	var t1 := Time.get_ticks_usec()
 	_apply_finished()
 	var t2 := Time.get_ticks_usec()
-	_start_jobs()
+	if _jobs_dirty and _jobs < MAX_JOBS:
+		_jobs_dirty = false
+		_start_jobs()
 	var t3 := Time.get_ticks_usec()
 	_free_some()
 	var t4 := Time.get_ticks_usec()
@@ -148,6 +159,12 @@ func _process(delta: float) -> void:
 	stats["start_ms_max"] = maxf(stats.get("start_ms_max", 0.0), (t3 - t2) / 1000.0)
 	stats["free_ms_max"] = maxf(stats.get("free_ms_max", 0.0), (t4 - t3) / 1000.0)
 	# pop-in bookkeeping: near tiles with nothing shown (a hole) or shown coarser than wanted
+	# (counted on level-update frames only, so its cost does not grow with every frame)
+	_book_dt += delta
+	if _frame % UPDATE_EVERY != 0:
+		return
+	delta = _book_dt
+	_book_dt = 0.0
 	for i in _active:
 		var t: Dictionary = _tiles[i]
 		if t["want"] >= 0 and t.get("dist", INF) < 30.0:
@@ -177,48 +194,94 @@ func _choose_levels() -> void:
 	var cam_pos := camera.global_position
 	var h := float(get_viewport().get_visible_rect().size.y)
 	var proj := h / (2.0 * tan(deg_to_rad(camera.fov) / 2.0))
-	var levels: Array = _index["levels"]
-	var order := []
 	var ahead := cam_pos + _vel * LOOK_AHEAD
-	var near := _nearby(cam_pos, far_unload)
-	for i in _active:
-		if not near.has(i):
-			_tiles[i]["want"] = -1
-			_tiles[i]["dist"] = INF
-	for i in near:
+	if _pass.is_empty():
+		# start a new pass over every tile within reach; it is worked through in slices
+		# (CHOOSE_MS per frame) so a big cave never costs one long frame. Its choices are
+		# kept aside and only take effect, budget applied, when the pass is complete.
+		var near := _nearby(cam_pos, far_unload)
+		for i in _active:
+			if not near.has(i):
+				_tiles[i]["want"] = -1
+				_tiles[i]["dist"] = INF
+		for i in near:
+			_active[i] = true
+		_pass = near.keys()
+		_pass_i = 0
+		_pass_order = []
+	# tiles close by: every update, so detail in front of you never waits for a pass
+	for i in _nearby(cam_pos, NEAR_EVERY):
 		_active[i] = true
-	for i in near:
+		var w := _choose_tile(i, cam_pos, ahead, proj)
+		if _tiles[i]["dist"] < NEAR_EVERY and w != _tiles[i]["want"]:
+			_tiles[i]["want"] = w
+			if w != _tiles[i]["cur"]:
+				_jobs_dirty = true
+	var t0 := Time.get_ticks_usec()
+	while _pass_i < _pass.size() and Time.get_ticks_usec() - t0 < CHOOSE_MS * 1000.0:
+		var i: int = _pass[_pass_i]
+		_pass_i += 1
+		var w := _choose_tile(i, cam_pos, ahead, proj)
+		_tiles[i]["next"] = w
+		if w >= 0:
+			_pass_order.append(Vector2(_tiles[i]["dist"], i))
+	if _pass_i < _pass.size():
+		return
+	# pass complete: memory budget, nearest tiles first. Tiles keep the detail they want while
+	# they fit in COARSE_FROM of the budget; beyond that they get coarser one level at a time,
+	# and once even the coarsest level does not fit they are dropped (far passages are behind
+	# rock anyway when you are inside a cave). Tiles within NEAR_EVERY are never touched here.
+	var last: int = _index["levels"].size() - 1
+	_pass_order.sort()          # by distance (native sort, fast)
+	var acc := 0
+	var soft := int(budget_bytes * COARSE_FROM)
+	for i in _pass:
 		var tile: Dictionary = _tiles[i]
-		var box: AABB = tile["box"]
-		var d := _distance_to_box(cam_pos, box)
-		tile["dist"] = d
-		# load for where the camera will be shortly, too
-		d = minf(d, _distance_to_box(ahead, box))
-		if d > far_unload:
+		if tile["next"] < 0 and tile["dist"] >= NEAR_EVERY:
 			tile["want"] = -1
+	for v in _pass_order:
+		var tile: Dictionary = _tiles[int(v.y)]
+		if tile["dist"] < NEAR_EVERY:
+			acc += _estimate(tile, tile["want"])
 			continue
-		# the coarsest level whose error stays under PIXEL_ERROR on screen; full detail if none does
-		var want := 0
-		for li in range(levels.size() - 1, -1, -1):
-			var err := float(tile["meta"]["lods"][li]["error_mm"]) / 1000.0
-			if err * proj / maxf(d, 0.05) <= PIXEL_ERROR:
-				want = li
-				break
-		tile["want"] = want
-		order.append(i)
-	# memory budget: estimate the wanted set; if too big, make the farthest tiles coarser
-	var total := 0
-	for i in order:
-		total += _estimate(_tiles[i], _tiles[i]["want"])
-	if total > budget_bytes:
-		order.sort_custom(func(a, b): return _tiles[a]["dist"] > _tiles[b]["dist"])
-		for i in order:
-			var tile: Dictionary = _tiles[i]
-			while total > budget_bytes and tile["want"] < levels.size() - 1:
-				total -= _estimate(tile, tile["want"]) - _estimate(tile, tile["want"] + 1)
-				tile["want"] += 1
-			if total <= budget_bytes:
-				break
+		var w: int = tile["next"]
+		var cur: int = tile["cur"]
+		var e := _estimate(tile, w)
+		while acc + e > soft and w < last:
+			w += 1
+			e = _estimate(tile, w)
+		# hysteresis, so tiles at the edge of the budget do not load and drop on every pass:
+		# near the soft limit a tile already shown keeps its level, and new tiles may only use
+		# NEW_SHARE of the budget while shown ones may use all of it
+		if cur >= 0 and cur > tile["next"] and acc + e > soft * 0.9:
+			w = cur
+			e = _estimate(tile, w)
+		var cap := budget_bytes if cur >= 0 else int(budget_bytes * NEW_SHARE)
+		if acc + e > cap:
+			w = -1
+			e = 0
+		tile["want"] = w
+		acc += e
+	_pass = []
+	_jobs_dirty = true
+
+
+## The wanted level for one tile from its distance to the camera (and where it is heading);
+## -1 when it is out of reach. Also stores the tile's distance.
+func _choose_tile(i: int, cam_pos: Vector3, ahead: Vector3, proj: float) -> int:
+	var tile: Dictionary = _tiles[i]
+	var box: AABB = tile["box"]
+	var d := _distance_to_box(cam_pos, box)
+	tile["dist"] = d
+	d = minf(d, _distance_to_box(ahead, box))
+	if d > far_unload:
+		return -1
+	# the coarsest level whose error stays under PIXEL_ERROR on screen; full detail if none does
+	var lods: Array = tile["meta"]["lods"]
+	for li in range(lods.size() - 1, -1, -1):
+		if float(lods[li]["error_mm"]) / 1000.0 * proj / maxf(d, 0.05) <= PIXEL_ERROR:
+			return li
+	return 0
 
 
 func _estimate(tile: Dictionary, li: int) -> int:
@@ -373,6 +436,8 @@ func _apply_finished() -> void:
 				still.append(id)
 		_task_ids = still
 	var scenario := get_world_3d().scenario
+	if not batch.is_empty():
+		_jobs_dirty = true
 	for r in batch:
 		_jobs -= 1
 		var t: Dictionary = _tiles[r["ti"]]
