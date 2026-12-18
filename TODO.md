@@ -35,6 +35,12 @@
 - [ ] Offer cave processing as a service to groups (intake, turnaround, delivery)
 - [ ] One-click pipeline wrapper for non-coders
 
+## In-game maps
+
+- [x] Plan, level slider, cross-sections, side views, pins, one map sheet as SVG, PDF and DXF
+- [ ] Map symbols and lettering in the game (for now: finish in Inkscape)
+- [ ] Check a saved DXF in a real CAD program
+
 ## Game polish
 
 - [ ] Store a good start point and direction per cave (some start facing a wall)

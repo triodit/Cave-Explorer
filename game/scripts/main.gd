@@ -8,14 +8,15 @@ extends Node
 ##   --shot=ID:FILE.png [--pose=x,y,z,lx,ly,lz] [--flashlight]   one clean picture (no HUD) from a fixed camera
 ##   --test-download=ID,ID    with --catalog=URL: download each cave through the menu's
 ##                                download system, check it, open it, print timings, then quit
-##   --test-unlock=FILE.cave:PASSWORD   open a password-protected .cave and unlock it
+##   --test-unlock=FILE.cave:PASSWORD [--map-to=FOLDER]   open a password-protected .cave and unlock it
+##                                (and run the map test on it)
 ##   --test-open=FILE.cave       open a .cave file the way a player would, load it, then quit
 ##   (A .cave path given as a normal argument, e.g. "Open with" or a file association,
 ##    is opened and played straight away.)
 ##   --test-fly=ID [--path=FILE] [--speed=M_PER_S]   fly the camera along a path (x,y,z per line)
 ##                                and print frame times, memory and tile loads, then quit
-##   --test-map=ID:FOLDER [--rounds=N]   make the in-app plan, slice and section N times, save them,
-##                                print times, memory and how smooth the game stayed, then quit
+##   --test-map=ID:FOLDER [--rounds=N]   make an in-app map (plan, 3 x N cuts, pin, side view), save it
+##                                and pictures, print times and how smooth the game stayed, then quit
 ##   --play=ID                    open cave ID straight away and play it (no menu)
 ##   --test-run=ID:FOLDER         open cave ID, try both flight modes and both lighting modes,
 ##                                save screenshots and print frame rates, then quit
@@ -332,6 +333,10 @@ func _test_unlock(spec: String) -> void:
 	if u[2] != "":
 		get_tree().quit(3)
 		return
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--map-to="):
+			_test_map(u[1], arg.trim_prefix("--map-to="))
+			return
 	var view := _open_cave(u[1])
 	await view.loaded
 	print("%s loaded from memory; files on disk: %s" % [r[0], DirAccess.get_files_at(CaveStore.USER_CAVES.path_join(r[0]))])
@@ -340,42 +345,188 @@ func _test_unlock(spec: String) -> void:
 
 # ---- fly-through test (streaming) -------------------------------------------
 
-## The in-app map maker: speed, memory, smoothness of the game meanwhile, and repeat runs.
+## The in-app map maker: plan, level slider, cuts, pin and page, as a user would make them.
+## Prints times and how smooth the game stayed, and saves pictures and the map files to folder.
+## Leaves no cuts or pins behind.
 func _test_map(cave: Dictionary, folder: String) -> void:
 	var rounds := 1
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--rounds="):
 			rounds = int(arg.trim_prefix("--rounds="))
+	cave = cave.duplicate()
+	cave["id"] = cave["id"] + "-maptest"
+	DirAccess.remove_absolute(MapNotes.path_for(cave))
+	DirAccess.make_dir_recursive_absolute(folder)
 	var view := _open_cave(cave)
 	await view.loaded
 	await _wait(3.0)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	view._need_map()
+	var m = view.map
+	m.mapper.finished.connect(func(tag, r): print("  %s: %.2f s, %d outlines, box %s %s" % [
+			tag, r["seconds"], r.get("lines", []).size(), r.get("box", ""), r.get("error", r.get("point", ""))]))
+	await _map_wait(m, "plan")
+	view.cut_here()
+	await _map_wait(m, "cut where you are")
+	view.map.mapper.pick("pick", view.camera.global_position, -view.camera.global_transform.basis.z)
+	view._pin_text = "Test pin"
+	await _map_wait(m, "pin")
+	await _save(folder.path_join(cave["id"] + "_flying.png"))
 	view.toggle_map()
-	for i in rounds:
-		for kind in ["plan", "slice_here", "section_here"]:
-			view.map.call(kind)
-			var worst := 0.0
-			var over := 0
-			var n := 0
-			var last := Time.get_ticks_usec()
-			var ram := 0
-			while view.map.mapper.busy():
-				await get_tree().process_frame
-				var ms := (Time.get_ticks_usec() - last) / 1000.0
-				last = Time.get_ticks_usec()
-				worst = maxf(worst, ms)
-				over += int(ms > 16.7)
-				n += 1
-				ram = maxi(ram, OS.get_static_memory_usage())
-			var r: Dictionary = view.map.result
-			print("round %d %s: %.1f s, %d segments, %d lines; game meanwhile: %d frames, worst %.1f ms, %d over 16.7 ms; game memory peak %d MB; %s" % [
-				i + 1, kind, r.get("seconds", -1), r.get("segments", []).size() / 4, r.get("lines", []).size(), n, worst, over, ram / 1000000, str(r.get("timings", {}))])
-			await _wait(0.5)
-			if i == 0:
-				var t := Time.get_ticks_msec()
-				print("  saved %s in %.1f s" % [view.map.save(folder), (Time.get_ticks_msec() - t) / 1000.0])
-				await _save(folder.path_join("%s_%s_screen.png" % [cave["id"], kind]))
+	await _wait(0.3)
+	var box: Rect2 = m.plan["box"]
+	for i in 3 * rounds:             # across the cave's short side at several places
+		var f := (i % 3 + 1) / 4.0
+		var long_x := box.size.x > box.size.y
+		var c := box.position + box.size * (Vector2(f, 0.5) if long_x else Vector2(0.5, f))
+		var h := (Vector2(0, box.size.y) if long_x else Vector2(box.size.x, 0)) * 0.55
+		m.add_cut("section", Vector3(c.x - h.x, 0, c.y - h.y), Vector3(c.x + h.x, 0, c.y + h.y))
+	await _map_wait(m, "%d cuts" % (3 * rounds))
+	var p := box.position
+	m.add_cut("side", Vector3(p.x, 0, box.get_center().y) if box.size.x > box.size.y else Vector3(box.get_center().x, 0, p.y),
+			Vector3(box.end.x, 0, box.get_center().y) if box.size.x > box.size.y else Vector3(box.get_center().x, 0, box.end.y))
+	await _map_wait(m, "side view")
+	await _save(folder.path_join(cave["id"] + "_map.png"))
+	m.save(folder)
+	var r: Array = await m.saved
+	print(r)
+	m._show_page.button_pressed = true
+	m._toggle_page()
+	await _wait(0.2)
+	await _save(folder.path_join(cave["id"] + "_page.png"))
+	m._show_page.button_pressed = false
+	m._toggle_page()
+	m.set_band(Vector2(m.mapper.lo.y, lerpf(m.mapper.lo.y, m.mapper.hi.y, 0.4)))
+	await _wait(0.2)
+	await _map_wait(m, "lower levels")
+	await _save(folder.path_join(cave["id"] + "_lower.png"))
+	await _test_map_input(view, m, folder)
+	# what was saved comes back the same
+	var again := MapNotes.new()
+	again.open(cave)
+	print("notes kept: %s" % (again.cuts.size() == m.notes.cuts.size() and again.pins.size() == m.notes.pins.size() and again.pins.size() == 3))
+	var raw := FileAccess.get_file_as_bytes(MapNotes.path_for(cave)).get_string_from_ascii()
+	print("notes file %s, readable as text: %s" % [MapNotes.path_for(cave), raw.contains("pins")])
+	DirAccess.remove_absolute(MapNotes.path_for(cave))
 	get_tree().quit(0)
+
+
+## The same things again with real key presses and mouse drags.
+func _test_map_input(view, m, folder: String) -> void:
+	m.set_band(Vector2(m.mapper.lo.y, m.mapper.hi.y))
+	await _wait(0.3)
+	await _map_wait(m, "all levels")
+	m.fit()
+	var n: int = m.notes.cuts.size()
+	m._set_tool(m.Tool.SECTION)
+	var mid: Vector2 = m._xf * m.plan["box"].get_center()
+	await _drag_mouse(mid + Vector2(0, -320), mid + Vector2(0, 320))
+	await _map_wait(m, "dragged cut")
+	_check("dragging a line makes a cut", m.notes.cuts.size() == n + 1)
+	_check("and goes back to Move", m._tool == m.Tool.MOVE)
+	var c: Dictionary = m._cut(m.selected)
+	var before: Vector3 = c["b"]
+	await _drag_mouse(m._screen(c["b"]), m._screen(c["b"]) + Vector2(60, 0))
+	await _map_wait(m, "dragged end")
+	_check("dragging an end moves it", c["b"].distance_to(before) > 0.01)
+	var at: Vector2 = m._xf.origin
+	await _drag_mouse(Vector2(60, 860), Vector2(160, 800))
+	_check("dragging the paper moves it", (m._xf.origin - at).distance_to(Vector2(100, -60)) < 1.0)
+	var bar: Control = m._levels
+	var g: Vector2 = bar.global_position + bar.size / 2
+	await _drag_mouse(Vector2(bar.global_position.x + bar.size.x - 12, g.y), g)
+	_check("the slider lowers the top level", absf(m.band.y - (m.mapper.lo.y + m.mapper.hi.y) / 2) < 0.05 * (m.mapper.hi.y - m.mapper.lo.y))
+	m.set_band(Vector2(m.mapper.lo.y, m.mapper.hi.y))
+	await _wait(0.3)
+	await _map_wait(m, "all levels")
+	await _key(KEY_M)
+	_check("M closes the map", not m.visible and view.camera.is_processing())
+	n = m.notes.cuts.size()
+	await _key(KEY_X)
+	await _map_wait(m, "X")
+	_check("X cuts where you are", m.notes.cuts.size() == n + 1)
+	n = m.notes.pins.size()
+	await _key(KEY_P)
+	await _wait(0.2)
+	for k in "max":                   # letters that are also keys of the game
+		await _key(OS.find_keycode_from_string(k.to_upper()), k)
+	_check("typing a note does not press game keys", not m.visible and view._pin_box != null)
+	await _save(folder.path_join(view.cave["id"] + "_pin.png"))
+	await _key(KEY_ENTER)
+	await _map_wait(m, "P")
+	_check("P and Enter add the note", m.notes.pins.size() == n + 1 and m.notes.pins[-1]["text"] == "max")
+	await _key(KEY_P)
+	await _wait(0.2)
+	await _key(KEY_ESCAPE)
+	_check("Esc cancels the pin, not the game", view._pin_box == null and not get_tree().paused and m.notes.pins.size() == n + 1)
+	await _key(KEY_P)
+	await _wait(0.2)
+	var word: Control = view._pin_box.find_children("*", "Button", true, false)[0]
+	await _drag_mouse(word.global_position + word.size / 2, word.global_position + word.size / 2)
+	await _map_wait(m, "P")
+	_check("clicking a word adds it", m.notes.pins[-1]["text"] == "Pit" and view._pin_box == null)
+	await _key(KEY_M)
+	var edit: LineEdit = m._pin_list.find_children("*", "LineEdit", true, false)[0]
+	edit.grab_focus()
+	edit.caret_column = 99
+	await _key(KEY_M, "m")
+	_check("typing m in a pin name stays in the map", m.visible and m.notes.pins[0]["text"].ends_with("m"))
+	await _key(KEY_ESCAPE)
+	if m.visible:
+		await _key(KEY_ESCAPE)
+	_check("Esc closes the map, not the game", not m.visible and not get_tree().paused)
+
+
+func _check(what: String, ok: bool) -> void:
+	print("%s  %s" % ["ok  " if ok else "FAIL", what])
+
+
+func _key(code: Key, letter := "") -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.unicode = letter.unicode_at(0) if letter != "" and down else 0
+		e.pressed = down
+		Input.parse_input_event(e)
+		await get_tree().process_frame
+	await get_tree().process_frame
+
+
+## Press, move in steps, let go. Positions are in UI units.
+func _drag_mouse(a: Vector2, b: Vector2) -> void:
+	var t := get_viewport().get_screen_transform()
+	var last := a
+	for i in 8:
+		var e: InputEvent
+		var p := b if i > 5 else a.lerp(b, maxf(i - 1, 0) / 4.0)
+		if i in [1, 7]:
+			e = InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_LEFT
+			e.pressed = i == 1
+			p = a if i == 1 else b
+		else:
+			e = InputEventMouseMotion.new()
+			e.relative = t.basis_xform(p - last)
+			e.button_mask = MOUSE_BUTTON_MASK_LEFT if i > 1 else 0
+		e.position = t * p
+		e.global_position = e.position
+		last = p
+		Input.parse_input_event(e)
+		await get_tree().process_frame
+
+
+func _map_wait(m, what: String) -> void:
+	var worst := 0.0
+	var t0 := Time.get_ticks_usec()
+	var last := t0
+	while m.mapper.busy():
+		await get_tree().process_frame
+		worst = maxf(worst, (Time.get_ticks_usec() - last) / 1000.0)
+		last = Time.get_ticks_usec()
+	print("%s: %.2f s, longest frame meanwhile %.1f ms" % [what, (last - t0) / 1e6, worst])
+	await get_tree().process_frame
+	await get_tree().process_frame
 
 
 const SLOW_MS := 11.1

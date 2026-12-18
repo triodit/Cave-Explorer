@@ -34,6 +34,9 @@ This is a beta. Expect rough edges, and please tell us what you find (see "Get i
 - **Lit or Flashlight** (G key):
   - **Lit**: the whole cave is evenly lit in its real scan colours.
   - **Flashlight**: dark cave and your headlamp.
+- **Make a map** (M key): see the plan of the cave with you on it, pick levels, draw cross-sections and
+  side views, and save it all to scale on one page as SVG, PDF and DXF. Finish it in Inkscape or CAD:
+  every part is on its own layer. Your cuts and pins are remembered per cave.
 - **Compass and horizon** on screen so you always know which way is up and north.
 - **Open `.cave` files** that someone shared with you: use the **Open cave file...** button, drag
   the file onto the window, or drop it in `Documents\Cave Explorer\caves`.
@@ -94,6 +97,9 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
 | Q / E | Roll (Starfighter mode) |
 | F | Switch flight mode (Upright / Starfighter) |
 | G | Switch lighting (Lit / Flashlight) |
+| M | Map: plan, cross-sections, side views, save a map sheet |
+| X | Add a cross-section where you are, square to where you look |
+| P | Pin what you look at (pit, water, or your own note) |
 | H | Hide the on-screen display |
 | Esc | Pause menu (back to the cave list, quit) |
 

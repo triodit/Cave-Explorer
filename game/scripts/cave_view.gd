@@ -2,6 +2,7 @@ extends Node3D
 ## One cave: loads its .glb at runtime, adds lights, the fly camera, the HUD
 ## and the pause menu.
 ##   F: switch flight mode   G: flashlight / lit   H: hide/show HUD   Esc: pause menu
+##   M: map   X: cross-section where you are   P: pin what you look at
 
 signal loaded
 signal back_to_menu
@@ -101,7 +102,7 @@ func _ready() -> void:
 	_credit.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	_credit.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_credit.offset_left = 16
-	_credit.offset_bottom = -12
+	_credit.offset_bottom = -38        # above the key tips, which can reach all the way across
 	_credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_credit.modulate.a = 0.75
 
@@ -162,6 +163,8 @@ func _on_tiles_ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_on_mode_changed(camera.mode)
 	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: switch flight mode", 6.0)
+	if FileAccess.file_exists(MapNotes.path_for(cave)):     # show the pins from last time
+		_need_map()
 	loaded.emit()
 
 
@@ -330,8 +333,15 @@ func _on_mode_changed(mode: int) -> void:
 		_hud.flash(MODE_HELP[mode], 3.0)
 
 
+## Before the text box sees it: its own Esc would only stop the typing.
+func _input(event: InputEvent) -> void:
+	if _pin_box != null and event.is_action_pressed("ui_cancel"):
+		_close_pin_box()
+		get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if not _loaded:
+	if not _loaded or _pin_box != null:
 		return
 	if event.is_action_pressed("ui_cancel") and map != null and map.visible:
 		toggle_map()
@@ -354,6 +364,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_credit.visible = _hud.visible
 		KEY_M:
 			toggle_map()
+		KEY_X when map == null or not map.visible:
+			cut_here()
+		KEY_P when map == null or not map.visible:
+			_ask_pin()
 		KEY_F3:
 			_toggle_perf()
 
@@ -363,20 +377,149 @@ var map = null           # the in-app map (map_view.gd), made the first time M i
 
 ## M: open or close the map. The cave keeps running behind it.
 func toggle_map() -> void:
-	if streamer == null:
-		_hud.flash("Maps need a cave in the streamed format", 3.0)
+	if not _need_map():
 		return
-	if map == null:
-		map = Control.new()
-		map.set_script(preload("res://scripts/map_view.gd"))
-		map.streamer = streamer
-		map.camera = camera
-		map.cave = cave
-		_hud.get_parent().add_child(map)
-	else:
-		map.visible = not map.visible
+	map.visible = not map.visible
 	camera.set_process(not map.visible)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if map.visible else Input.MOUSE_MODE_CAPTURED
+
+
+## Make the (hidden) map if there is none yet. False if this cave cannot be mapped.
+func _need_map() -> bool:
+	if map != null:
+		return true
+	if streamer == null:
+		_hud.flash("Maps need a cave in the streamed format", 3.0)
+		return false
+	map = Control.new()
+	map.set_script(preload("res://scripts/map_view.gd"))
+	map.streamer = streamer
+	map.camera = camera
+	map.cave = cave
+	map.visible = false
+	_hud.get_parent().add_child(map)
+	map.cut_ready.connect(func(cut, error):
+		if not map.visible:
+			_hud.flash("Cross-section %s added. Press M to see it." % cut if error == "" else "No cross-section: " + error, 3.0))
+	map.pin_changed.connect(_show_pins)
+	map.mapper.finished.connect(_on_picked)
+	_show_pins()
+	return true
+
+
+## X: cut the passage where you are, square to where you look.
+func cut_here() -> void:
+	if _need_map():
+		_hud.flash("Cutting ...", 1.0)
+		map.cut_here(camera.global_position, -camera.global_transform.basis.z)
+
+
+const PIN_WORDS := ["Pit", "Water", "Lava drips", "Formation", "Breakdown", "Too tight", "Survey station"]
+var _pin_box: Control = null
+var _pin_at = null               # where the new pin goes, once known
+var _pin_text := ""              # typed before that was known
+var _pin_marks: Node3D = null
+
+
+## P: pin the rock in the middle of the view. Asks for its name meanwhile.
+func _ask_pin() -> void:
+	if not _need_map():
+		return
+	_pin_at = null
+	_pin_text = ""
+	map.mapper.pick("pick", camera.global_position, -camera.global_transform.basis.z)
+	camera.set_process(false)
+	camera.set_process_unhandled_input(false)     # a click beside the box must not grab the mouse
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.13, 0.14, 0.16, 0.95)
+	style.set_content_margin_all(16)
+	style.set_corner_radius_all(8)
+	panel.add_theme_stylebox_override("panel", style)
+	_hud.get_parent().add_child(panel)
+	var box := VBoxContainer.new()
+	panel.add_child(box)
+	var title := Label.new()
+	title.text = "What is here?"
+	title.add_theme_font_size_override("font_size", 24)
+	box.add_child(title)
+	var flow := HFlowContainer.new()
+	flow.custom_minimum_size = Vector2(460, 0)
+	box.add_child(flow)
+	for w in PIN_WORDS:
+		var b := Button.new()
+		b.text = w
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 18)
+		b.pressed.connect(_put_pin.bind(w))
+		flow.add_child(b)
+	var edit := LineEdit.new()
+	edit.placeholder_text = "or type a note and press Enter (Esc: cancel)"
+	edit.max_length = 60
+	edit.add_theme_font_size_override("font_size", 18)
+	edit.text_submitted.connect(_put_pin)
+	box.add_child(edit)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_bottom = -220
+	_pin_box = panel
+	edit.grab_focus.call_deferred()
+
+
+func _put_pin(text: String) -> void:
+	text = text.strip_edges()
+	if text != "":
+		_pin_text = text
+		if _pin_at != null:
+			_add_pin()
+	_close_pin_box()
+
+
+func _on_picked(tag: String, r: Dictionary) -> void:
+	if tag != "pick":
+		return
+	_pin_at = r.get("point", camera.global_position)     # looking out of the scan: pin where you are
+	if _pin_text != "":
+		_add_pin()
+
+
+func _add_pin() -> void:
+	map.add_pin(_pin_text, _pin_at)
+	_hud.flash("Pinned: " + _pin_text, 2.0)
+	_pin_text = ""
+
+
+func _close_pin_box() -> void:
+	if _pin_box:
+		_pin_box.queue_free()
+		_pin_box = null
+	camera.set_process(true)
+	camera.set_process_unhandled_input(true)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## Pins float in the cave as labels.
+func _show_pins() -> void:
+	if _pin_marks:
+		_pin_marks.queue_free()
+	_pin_marks = Node3D.new()
+	add_child(_pin_marks)
+	for p in map.notes.pins:
+		var l := Label3D.new()
+		l.text = p["text"] + "\n\u25bc"
+		l.position = p["pos"]
+		l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		l.fixed_size = true
+		l.no_depth_test = true
+		l.pixel_size = 0.0009
+		l.font_size = 40
+		l.outline_size = 12
+		l.modulate = Color(1.0, 0.85, 0.3)
+		l.visibility_range_end = 40.0
+		_pin_marks.add_child(l)
 
 
 ## Hide HUD, credit and help text (used for clean comparison pictures).

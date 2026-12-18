@@ -670,6 +670,7 @@ func _unlock_worker(id: String, password: String, remember: bool, j: Dictionary)
 				if tiled:   # streamed tile format: kept in memory, never written to disk
 					result["_tiles_index"] = files["game/tiles.json"].get_string_from_utf8()
 					result["_tiles_bin"] = files["game/tiles.bin"]
+					result["_notes_key"] = CaveCrypto.hmac_sha256(master, "cave-notes".to_utf8_buffer())
 				else:
 					result["_model_bytes"] = files[model_name]
 				if remember:
