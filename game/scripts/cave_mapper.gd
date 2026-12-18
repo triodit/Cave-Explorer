@@ -31,6 +31,7 @@ var _mem := PackedByteArray()
 var _lo := Vector3.ZERO
 var _hi := Vector3.ZERO
 var _cancel := false
+var _rids: Array[RID] = []        ## made on the map's own graphics device, freed with it
 
 
 ## index: the parsed tiles.json. bin_path: tiles.bin, or "" when the data is held in memory.
@@ -186,7 +187,15 @@ func _pipe(rd: RenderingDevice, code: String) -> Array:
 		push_error(spv.compile_error_compute)
 		return []
 	var sh := rd.shader_create_from_spirv(spv)
+	_rids.append(sh)            # its pipeline and uniform sets go with it
 	return [sh, rd.compute_pipeline_create(sh)]
+
+
+func _close(rd: RenderingDevice) -> void:
+	for r in _rids:
+		rd.free_rid(r)
+	_rids.clear()
+	rd.free()
 
 
 func _bind(rd: RenderingDevice, pipe: Array, bufs: Array) -> RID:
@@ -203,6 +212,7 @@ func _bind(rd: RenderingDevice, pipe: Array, bufs: Array) -> RID:
 func _zeros(rd: RenderingDevice, bytes: int) -> RID:
 	var b := rd.storage_buffer_create(bytes)
 	rd.buffer_clear(b, 0, bytes)
+	_rids.append(b)
 	return b
 
 
@@ -258,6 +268,7 @@ void main() {
 		return {"error": "shader"}
 	var cnt := _zeros(rd, 4)
 	var seg := rd.storage_buffer_create(MAX_SEGS * 16)
+	_rids.append(seg)
 	# only tiles the plane passes through need reading
 	var all := _lods
 	_lods = all.filter(func(l):
@@ -279,7 +290,7 @@ void main() {
 			_run(rd, pipe, us, push, (int(l["tris"]) + 63) / 64, 1))
 	_lods = all
 	var s := _segments(rd, cnt, seg)
-	rd.free()
+	_close(rd)
 	var res := {"kind": "slice" if n.y > 0.9 else "section", "segments": s}
 	res["lines"] = chain(s)
 	progress = 1.0
@@ -362,7 +373,7 @@ void main() {
 			push.encode_s32(56, ny)
 			_run(rd, splat, us, push, (int(l["verts"]) + 63) / 64, 1))
 	if _cancel:
-		rd.free()
+		_close(rd)
 		return {"error": "cancelled"}
 	# close gaps up to about 0.5 m between scan points, keep every cell that had points
 	var q0 := Time.get_ticks_usec()
@@ -388,6 +399,7 @@ void main() {
 	pass_.call(y, g0, 5, 1.5)
 	var cnt := _zeros(rd, 4)
 	var seg := rd.storage_buffer_create(MAX_SEGS * 16)
+	_rids.append(seg)
 	var tp := PackedFloat32Array([0, 0, 0, cell, org.x, org.y, 0, 0]).to_byte_array()
 	tp.encode_s32(0, nx)
 	tp.encode_s32(4, ny)
@@ -396,7 +408,7 @@ void main() {
 	rd.sync()
 	var segs := _segments(rd, cnt, seg)
 	timings["outline_s"] = (Time.get_ticks_usec() - q0) / 1e6
-	rd.free()
+	_close(rd)
 	q0 = Time.get_ticks_usec()
 	var lines := chain(segs)
 	timings["join_s"] = (Time.get_ticks_usec() - q0) / 1e6

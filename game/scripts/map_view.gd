@@ -16,6 +16,7 @@ var _buttons: Array[Button] = []
 var _section_from := Vector3.ZERO
 var _section_dir := Vector3.RIGHT
 var _drag := false
+var _saver: Thread = null
 
 
 func _ready() -> void:
@@ -31,7 +32,7 @@ func _ready() -> void:
 	bar.add_theme_constant_override("separation", 10)
 	add_child(bar)
 	for item in [["Plan", plan], ["Slice at my height", slice_here], ["Section along my view", section_here],
-			["Save SVG + DXF", func(): save()]]:
+			["Save SVG + DXF", save_in_background]]:
 		var b := Button.new()
 		b.text = item[0]
 		b.add_theme_font_size_override("font_size", 22)
@@ -59,11 +60,35 @@ func section_here() -> void:
 	mapper.make_section(_section_from, _section_dir)
 
 
+## Big maps take several seconds to write, so the button does it on another thread.
+func save_in_background() -> void:
+	if result.is_empty() or _saver != null:
+		return
+	var folder := _default_folder()
+	_status.text = "Saving ..."
+	_saver = Thread.new()
+	_saver.start(func():
+		var msg := _write(folder)[1] as String
+		(func():
+			_saver.wait_to_finish()
+			_saver = null
+			_status.text = msg).call_deferred())
+
+
+func _default_folder() -> String:
+	return OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS).path_join("Cave Explorer maps")
+
+
 func save(folder := "") -> String:
 	if result.is_empty():
 		return ""
-	if folder == "":
-		folder = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS).path_join("Cave Explorer maps")
+	var r := _write(_default_folder() if folder == "" else folder)
+	_status.text = r[1]
+	return r[0]
+
+
+## Returns [path without extension or "", message].
+func _write(folder: String) -> Array:
 	DirAccess.make_dir_recursive_absolute(folder)
 	var box := _bounds()
 	var scale := 50000
@@ -77,8 +102,9 @@ func save(folder := "") -> String:
 	var err := CaveMapper.save_svg(base + ".svg", result, scale, title)
 	if err == OK:
 		err = CaveMapper.save_dxf(base + ".dxf", result)
-	_status.text = "Saved to %s.svg and .dxf (1:%d)" % [base, scale] if err == OK else "Could not save: " + error_string(err)
-	return base if err == OK else ""
+	if err != OK:
+		return ["", "Could not save: " + error_string(err)]
+	return [base, "Saved to %s.svg and .dxf (1:%d)" % [base, scale]]
 
 
 func _on_finished(r: Dictionary) -> void:
@@ -121,7 +147,7 @@ func fit() -> void:
 
 func _process(_d: float) -> void:
 	for b in _buttons:
-		b.disabled = mapper.busy()
+		b.disabled = mapper.busy() or _saver != null
 	if mapper.busy():
 		_status.text = "Making the map ... %d%%" % int(mapper.progress * 100)
 	queue_redraw()
@@ -151,3 +177,5 @@ func _gui_input(e: InputEvent) -> void:
 
 func _exit_tree() -> void:
 	mapper.cancel()
+	if _saver:
+		_saver.wait_to_finish()
