@@ -6,9 +6,10 @@ extends RefCounted
 
 const FOLDER := "user://maps"
 
-var cuts: Array = []     ## {"name", "kind" ("section"/"side"), "a", "b", "inside" (Vector3 or null), "half"}
+var cuts: Array = []     ## {"name", "kind" ("section"/"side"), "a", "b", "inside" (Vector3 or null), "half",
+                         ##  "auto": placed by the game and not changed since}
 var pins: Array = []     ## {"text", "pos"}
-var opts := {"feet": true, "paper": "Tabloid", "scale": 0}
+var opts := {"feet": true, "paper": "Tabloid", "scale": 0, "made": false, "count": 0}     ## made: the automatic map was drawn once
 
 var _path := ""
 var _key := PackedByteArray()
@@ -31,13 +32,15 @@ func open(cave: Dictionary) -> void:
 		return
 	for c in j.get("cuts", []):
 		cuts.append({"name": str(c["name"]), "kind": "side" if c["kind"] == "side" else "section", "a": _v(c["a"]), "b": _v(c["b"]),
-				"inside": _v(c["inside"]) if c.get("inside") != null else null, "half": float(c.get("half", 5.0))})
+				"inside": _v(c["inside"]) if c.get("inside") != null else null, "half": float(c.get("half", 5.0)), "auto": bool(c.get("auto", false))})
 	for p in j.get("pins", []):
 		pins.append({"text": str(p["text"]), "pos": _v(p["pos"])})
 	var o: Dictionary = j.get("opts", {})
 	opts["feet"] = bool(o.get("feet", true))
 	opts["paper"] = o["paper"] if MapSheet.PAPERS.has(o.get("paper", "")) else "Tabloid"
 	opts["scale"] = int(o.get("scale", 0))
+	opts["made"] = bool(o.get("made", false))
+	opts["count"] = int(o.get("count", 0))
 
 
 func save() -> void:
@@ -48,7 +51,7 @@ func save() -> void:
 		return
 	f.store_string(JSON.stringify({"version": 1, "opts": opts,
 		"cuts": cuts.map(func(c): return {"name": c["name"], "kind": c["kind"], "a": _l(c["a"]), "b": _l(c["b"]),
-				"inside": _l(c["inside"]) if c["inside"] != null else null, "half": c["half"]}),
+				"inside": _l(c["inside"]) if c["inside"] != null else null, "half": c["half"], "auto": c["auto"]}),
 		"pins": pins.map(func(p): return {"text": p["text"], "pos": _l(p["pos"])})}, "  "))
 
 

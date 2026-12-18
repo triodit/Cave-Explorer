@@ -746,18 +746,21 @@ static func chain(s: PackedFloat32Array) -> Array[PackedVector2Array]:
 		for side in 2:            # grow from the end, then turn round and grow from the start
 			while true:
 				var tip := line[line.size() - 1]
-				var k: Vector2i = key.call(tip.x, tip.y)
 				var next := -1
-				for j in ends.get(k, PackedInt32Array()):
-					if not used[j]:
-						next = j
+				# the same point can round to either of two keys, so look just beside it as well
+				for off in [Vector2.ZERO, Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]:
+					for j in ends.get(key.call(tip.x + off.x * 5e-5, tip.y + off.y * 5e-5), PackedInt32Array()):
+						if not used[j]:
+							next = j
+							break
+					if next >= 0:
 						break
 				if next < 0:
 					break
 				used[next] = 1
 				var a := Vector2(s[next * 4], s[next * 4 + 1])
 				var b := Vector2(s[next * 4 + 2], s[next * 4 + 3])
-				line.append(b if key.call(a.x, a.y) == k else a)
+				line.append(b if a.distance_squared_to(tip) < b.distance_squared_to(tip) else a)
 			line.reverse()
 		out.append(line)
 	return out

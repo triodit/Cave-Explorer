@@ -43,6 +43,8 @@ var _tool_buttons: Array[Button] = []
 var _save: Button
 var _show_page: Button
 var _saver: Thread = null
+var _placer: Thread = null     ## choosing where the automatic cuts go
+var _auto_row: HBoxContainer
 var _dirty := {}               ## cuts whose ends should move to the walls when their result arrives
 var _wait := -1.0
 var _drag := ""                ## "", "pan", "new", "a" or "b" (an end of the selected cut)
@@ -84,6 +86,8 @@ func _exit_tree() -> void:
 	mapper.close()
 	if _saver:
 		_saver.wait_to_finish()
+	if _placer:
+		_placer.wait_to_finish()
 
 
 # ---------------------------------------------------------------- panel
@@ -106,6 +110,13 @@ func _make_panel() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_button(top, "Whole cave", fit)
 	_button(top, "Close (M)", func(): get_parent().get_parent().toggle_map())
+
+	_auto_row = _row(col)
+	_button(_auto_row, "Make the map for me", func(): auto_map()).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(_auto_row, "Fewer", func(): auto_map(-1))
+	_button(_auto_row, "More", func(): auto_map(1))
+	for i in 2:
+		_auto_row.get_child(i + 1).tooltip_text = ["Make it again with fewer cross-sections", "Make it again with more cross-sections"][i]
 
 	var tools := _row(col)
 	for t in [["Move", Tool.MOVE], ["Cross-section", Tool.SECTION], ["Side view", Tool.SIDE]]:
@@ -247,7 +258,7 @@ func _fill_lists() -> void:
 	for list in [_cut_list, _pin_list]:
 		for c in list.get_children():
 			c.queue_free()
-	_label(_cut_list, "Cuts" if not notes.cuts.is_empty() else "No cuts yet. While flying, press X to cut where you are.", 16 if not notes.cuts.is_empty() else 14)
+	_label(_cut_list, "Cuts" if not notes.cuts.is_empty() else "No cuts yet. While flying, press X to cut where you are.", 16 if not notes.cuts.is_empty() else 14).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for c in notes.cuts:
 		var r := _row(_cut_list)
 		var b := _button(r, "%s  %s" % [c["name"], "side view" if c["kind"] == "side" else "cross-section"], func(): _select(c["name"]))
@@ -260,7 +271,7 @@ func _fill_lists() -> void:
 			_button(r, "+", _widen.bind(c, 1.5)).tooltip_text = "Wider strip"
 		_button(r, "Flip", _flip.bind(c))
 		_button(r, "Delete", _delete_cut.bind(c))
-	_label(_pin_list, "Pins" if not notes.pins.is_empty() else "No pins yet. While flying, press P to pin what you look at.", 16 if not notes.pins.is_empty() else 14)
+	_label(_pin_list, "Pins" if not notes.pins.is_empty() else "No pins yet. While flying, press P to pin what you look at.", 16 if not notes.pins.is_empty() else 14).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for p in notes.pins:
 		var r := _row(_pin_list)
 		var e := LineEdit.new()
@@ -302,7 +313,7 @@ func cut_here(p: Vector3, look: Vector3) -> String:
 
 func add_cut(kind: String, a: Vector3, b: Vector3, inside: Variant = null) -> String:
 	var c := {"name": notes.next_name(), "kind": kind, "a": a, "b": b, "inside": inside,
-			"half": clampf(CaveMapper._flat_len(b - a) * 0.15, 2.0, 30.0)}
+			"half": clampf(CaveMapper._flat_len(b - a) * 0.15, 2.0, 30.0), "auto": false}
 	notes.cuts.append(c)
 	selected = c["name"]
 	_dirty[c["name"]] = "new"
@@ -354,6 +365,7 @@ func _widen(c: Dictionary, by: float) -> void:
 
 func _edited(c: Dictionary) -> void:
 	selected = c["name"]
+	c["auto"] = false           # yours now: making the map again leaves it alone
 	_dirty[c["name"]] = "edit"
 	notes.save()
 	_request(c)
@@ -372,6 +384,112 @@ func _delete_cut(c: Dictionary) -> void:
 	_changed()
 
 
+# ---------------------------------------------------------------- the automatic map
+
+signal auto_done
+
+
+## The first time the map of a cave is opened, the game makes all of it. Not if you already cut something.
+func _first_map() -> void:
+	if visible and not plan.is_empty() and not notes.opts["made"] and notes.cuts.is_empty():
+		auto_map()
+
+
+## Place cross-sections and a side view. Replaces earlier automatic cuts; keeps those you made or changed.
+## more: how many cross-sections more than last time.
+func auto_map(more := 0) -> void:
+	if _placer != null or plan.is_empty() or plan["lines"].is_empty():
+		return
+	for b in _auto_row.get_children():
+		b.disabled = true
+	_status.text = "Making the map ..."
+	if not _is_full():
+		set_band(Vector2(mapper.lo.y, mapper.hi.y))
+	var count: int = clampi(notes.opts["count"] + more, 1, 20) if notes.opts["count"] > 0 else 0
+	var taken := []
+	for c in notes.cuts:
+		if not c["auto"] and c["kind"] == "section":
+			var m: Vector3 = (c["a"] + c["b"]) / 2
+			taken.append(Vector2(m.x, m.z))
+	var on := plan
+	_placer = Thread.new()
+	_placer.start(func():
+		var r := AutoMap.new().place(on, count, taken)
+		_auto_placed.call_deferred(r))
+
+
+func _auto_placed(r: Dictionary) -> void:
+	_placer.wait_to_finish()
+	_placer = null
+	for b in _auto_row.get_children():
+		b.disabled = false
+	for c in notes.cuts.filter(func(c): return c["auto"]):
+		mapper.forget("cut:" + c["name"])
+		views.erase(c["name"])
+		problems.erase(c["name"])
+		_dirty.erase(c["name"])
+		notes.cuts.erase(c)
+	notes.opts["made"] = true
+	notes.opts["count"] = r["count"]
+	for tries in r["cuts"]:
+		_auto_cut("section", tries, 2.0)
+	if not notes.cuts.any(func(c): return c["kind"] == "side"):
+		_auto_cut("side", [[r["side"][0], r["side"][1]]], r["side"][2])
+	notes.save()
+	selected = notes.cuts[0]["name"] if not notes.cuts.is_empty() else ""
+	_set_tool(Tool.MOVE)
+	_fill_lists()
+	_changed()
+	_auto_finish()
+
+
+func _auto_cut(kind: String, tries: Array, half: float) -> void:
+	var c := {"name": notes.next_name(), "kind": kind, "a": Vector3.ZERO, "b": Vector3.ZERO, "inside": null,
+			"half": half, "auto": true, "tries": tries}
+	notes.cuts.append(c)
+	_auto_try(c)
+
+
+func _auto_try(c: Dictionary) -> void:
+	var l: Array = c["tries"].pop_front()
+	var y := (mapper.lo.y + mapper.hi.y) / 2
+	c["a"] = Vector3(l[0].x, y, l[0].y)
+	c["b"] = Vector3(l[1].x, y, l[1].y)
+	_dirty[c["name"]] = "new"
+	_request(c)
+
+
+## A cut that does not come out well moves to the next best spot; with none left it is dropped.
+func _auto_drawn(c: Dictionary, r: Dictionary) -> void:
+	var name: String = c["name"]
+	var good := not r.has("error")
+	if good and c["kind"] == "section":
+		good = r["box"].size.x < CaveMapper._flat_len(c["b"] - c["a"]) * 2.5 + 1.0
+	if not good and not c["tries"].is_empty():
+		_auto_try(c)
+		return
+	c.erase("tries")
+	_dirty.erase(name)
+	if r.has("error"):
+		_delete_cut(c)
+	else:
+		views[name] = r
+		if r.has("a"):
+			c["a"] = Vector3(r["a"].x, c["a"].y, r["a"].z)
+			c["b"] = Vector3(r["b"].x, c["b"].y, r["b"].z)
+	_auto_finish()
+
+
+func _auto_finish() -> void:
+	if notes.cuts.any(func(c): return c.has("tries")):
+		return
+	notes.save()
+	_fill_lists()
+	_changed()
+	_status.text = "Here is a first map. Drag, flip or delete what you don't like, or add your own cuts. Then save it."
+	auto_done.emit()
+
+
 signal cut_ready(name: String, error: String)     ## a new cut was drawn, or could not be
 
 
@@ -385,6 +503,7 @@ func _on_finished(tag: String, r: Dictionary) -> void:
 		_show_plan()
 		if first:
 			fit()
+			_first_map()
 	elif tag.begins_with("cut:"):
 		var name := tag.trim_prefix("cut:")
 		var c := _cut(name)
@@ -394,6 +513,9 @@ func _on_finished(tag: String, r: Dictionary) -> void:
 		_dirty.erase(name)
 		if not r.has("error") and r["lines"].is_empty():
 			r = {"error": "no cave there at the levels shown"}
+		if c.has("tries"):
+			_auto_drawn(c, r)
+			return
 		if r.has("error"):
 			views.erase(name)
 			problems[name] = r["error"]
@@ -559,12 +681,16 @@ static func _fill(on: CanvasItem, lines: Array, order: Array, t: Transform2D, ca
 			RenderingServer.canvas_item_add_triangle_array(on.get_canvas_item(), tri, l, PackedColorArray([color]))
 			continue
 		# An outline that touches or crosses itself cannot be filled as it is: split it there first.
-		var big := PackedVector2Array([Vector2(-1e5, -1e5), Vector2(1e5, -1e5), Vector2(1e5, 1e5), Vector2(-1e5, 1e5)])
+		# (the box around it stays close: with far corners the result loses pieces)
+		var r := CaveMapper.bounds([l]).grow(1.0)
+		var big := PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
 		var parts := Geometry2D.intersect_polygons(l, big)
 		parts.sort_custom(func(p, q): return CaveMapper.area(p) > CaveMapper.area(q))     # holes after what they are in
 		for part in parts:
 			tri = Geometry2D.triangulate_polygon(part)
-			if tri.is_empty():
+			if tri.is_empty() and CaveMapper.area(part) < r.get_area() * 1e-5:
+				continue            # a sliver
+			elif tri.is_empty():
 				push_warning("map: could not fill an outline of %d points" % part.size())
 			else:
 				RenderingServer.canvas_item_add_triangle_array(on.get_canvas_item(), tri, part,

@@ -366,6 +366,7 @@ func _test_map(cave: Dictionary, folder: String) -> void:
 	m.mapper.finished.connect(func(tag, r): print("  %s: %.2f s, %d outlines, box %s %s" % [
 			tag, r["seconds"], r.get("lines", []).size(), r.get("box", ""), r.get("error", r.get("point", ""))]))
 	await _map_wait(m, "plan")
+	await _test_auto_map(view, m, folder)
 	view.cut_here()
 	await _map_wait(m, "cut where you are")
 	view.map.mapper.pick("pick", view.camera.global_position, -view.camera.global_transform.basis.z)
@@ -409,6 +410,42 @@ func _test_map(cave: Dictionary, folder: String) -> void:
 	print("notes file %s, readable as text: %s" % [MapNotes.path_for(cave), raw.contains("pins")])
 	DirAccess.remove_absolute(MapNotes.path_for(cave))
 	get_tree().quit(0)
+
+
+## Opening the map the first time makes all of it. Leaves no cuts.
+func _test_auto_map(view, m, folder: String) -> void:
+	var id: String = view.cave["id"]
+	var t0 := Time.get_ticks_msec()
+	view.toggle_map()
+	await m.auto_done
+	var n: int = m.notes.cuts.size()
+	print("automatic map: %d cuts in %.2f s, asked for %d cross-sections" % [n, (Time.get_ticks_msec() - t0) / 1000.0, m.notes.opts["count"]])
+	_check("the first look makes a map with a side view", n > 1 and m.notes.cuts[-1]["kind"] == "side" and m.views.size() == n)
+	await _wait(0.2)
+	await _save(folder.path_join(id + "_auto.png"))
+	m._show_page.button_pressed = true
+	m._toggle_page()
+	await _wait(0.2)
+	await _save(folder.path_join(id + "_auto_page.png"))
+	m._show_page.button_pressed = false
+	m._toggle_page()
+	var mine: Dictionary = m.notes.cuts[0]
+	m._flip(mine)
+	await _map_wait(m, "flip")
+	var at: Vector3 = mine["a"]
+	m.auto_map(2)
+	await m.auto_done
+	_check("more cuts gives more, and keeps the one you changed",
+			m.notes.cuts.size() > n and m.notes.cuts.has(mine) and mine["a"] == at)
+	var names: Array = m.notes.cuts.map(func(c): return c["name"])
+	_check("every cut has its own letter", names.all(func(x): return names.count(x) == 1))
+	for c in m.notes.cuts.duplicate():
+		m._delete_cut(c)
+	view.toggle_map()
+	view.toggle_map()
+	await _wait(0.2)
+	_check("cuts you deleted stay deleted", m.notes.cuts.is_empty() and m._placer == null)
+	view.toggle_map()
 
 
 ## The same things again with real key presses and mouse drags.

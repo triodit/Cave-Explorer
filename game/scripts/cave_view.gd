@@ -380,6 +380,7 @@ func toggle_map() -> void:
 	if not _need_map():
 		return
 	map.visible = not map.visible
+	map._first_map()
 	camera.set_process(not map.visible)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if map.visible else Input.MOUSE_MODE_CAPTURED
 
