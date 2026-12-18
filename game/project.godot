@@ -9,7 +9,7 @@ config/name="Cave Explorer"
 config/description="Pick a lidar-scanned cave and free-fly through it."
 config/version="0.2.0-beta"
 run/main_scene="res://main.tscn"
-config/features=PackedStringArray("4.8", "GL Compatibility")
+config/features=PackedStringArray("4.8", "Mobile")
 
 [cave_explorer]
 
@@ -31,9 +31,10 @@ window/stretch/aspect="expand"
 [rendering]
 textures/vram_compression/compress_with_gpu=false
 
-; Compatibility (OpenGL 3.3) renderer: lightest option, runs on any GPU from the
-; last ~10 years. Lighting is a headlamp or simple even lighting (G key), which
-; does not need the heavier Forward+ renderer.
-renderer/rendering_method="gl_compatibility"
-renderer/rendering_method.mobile="gl_compatibility"
+; Mobile renderer (Vulkan): it can take new cave tiles without pausing the picture. The
+; OpenGL renderer stalled up to 20 ms per tile, however small. PCs without Vulkan fall back
+; to OpenGL by themselves; cave_view.gd keeps the look the same in both.
+rendering_device/fallback_to_opengl3=true
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
 anti_aliasing/quality/msaa_3d=1

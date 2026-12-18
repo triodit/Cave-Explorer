@@ -51,7 +51,7 @@ func _ready() -> void:
 
 
 func update_tip() -> void:
-	_tip.text = "F: switch flight mode  |  G: flashlight / lit  |  H: hide HUD  |  Esc: menu"
+	_tip.text = "F: switch flight mode  |  G: flashlight / lit  |  M: map  |  H: hide HUD  |  Esc: menu"
 
 
 func set_mode_text(text: String) -> void:

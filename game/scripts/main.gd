@@ -14,6 +14,8 @@ extends Node
 ##    is opened and played straight away.)
 ##   --test-fly=ID [--path=FILE] [--speed=M_PER_S]   fly the camera along a path (x,y,z per line)
 ##                                and print frame times, memory and tile loads, then quit
+##   --test-map=ID:FOLDER [--rounds=N]   make the in-app plan, slice and section N times, save them,
+##                                print times, memory and how smooth the game stayed, then quit
 ##   --play=ID                    open cave ID straight away and play it (no menu)
 ##   --test-run=ID:FOLDER         open cave ID, try both flight modes and both lighting modes,
 ##                                save screenshots and print frame rates, then quit
@@ -60,6 +62,16 @@ func _ready() -> void:
 			return
 		if arg.begins_with("--probe-textures="):
 			_probe_textures(arg.trim_prefix("--probe-textures="))
+			return
+		if arg.begins_with("--test-map="):
+			var spec6 := arg.trim_prefix("--test-map=")
+			var id6 := spec6.get_slice(":", 0)
+			for cave in CaveLibrary.find_caves():
+				if cave.get("id", "") == id6:
+					_test_map(cave, spec6.substr(id6.length() + 1))
+					return
+			push_error("No cave with id %s" % id6)
+			get_tree().quit(1)
 			return
 		if arg.begins_with("--play="):
 			var id5 := arg.trim_prefix("--play=")
@@ -221,6 +233,7 @@ func _single_shot(cave: Dictionary, file: String) -> void:
 	await view.loaded
 	print("load time: %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
 	view.hide_overlay()
+	view.camera.set_process(false)     # mouse movements must not turn the picture
 	if flashlight:
 		view.set_lit(false)
 	if view.streamer:
@@ -326,6 +339,44 @@ func _test_unlock(spec: String) -> void:
 
 
 # ---- fly-through test (streaming) -------------------------------------------
+
+## The in-app map maker: speed, memory, smoothness of the game meanwhile, and repeat runs.
+func _test_map(cave: Dictionary, folder: String) -> void:
+	var rounds := 1
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--rounds="):
+			rounds = int(arg.trim_prefix("--rounds="))
+	var view := _open_cave(cave)
+	await view.loaded
+	await _wait(3.0)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	view.toggle_map()
+	for i in rounds:
+		for kind in ["plan", "slice_here", "section_here"]:
+			view.map.call(kind)
+			var worst := 0.0
+			var over := 0
+			var n := 0
+			var last := Time.get_ticks_usec()
+			var ram := 0
+			while view.map.mapper.busy():
+				await get_tree().process_frame
+				var ms := (Time.get_ticks_usec() - last) / 1000.0
+				last = Time.get_ticks_usec()
+				worst = maxf(worst, ms)
+				over += int(ms > 16.7)
+				n += 1
+				ram = maxi(ram, OS.get_static_memory_usage())
+			var r: Dictionary = view.map.result
+			print("round %d %s: %.1f s, %d segments, %d lines; game meanwhile: %d frames, worst %.1f ms, %d over 16.7 ms; game memory peak %d MB; %s" % [
+				i + 1, kind, r.get("seconds", -1), r.get("segments", []).size() / 4, r.get("lines", []).size(), n, worst, over, ram / 1000000, str(r.get("timings", {}))])
+			await _wait(0.5)
+			if i == 0:
+				var t := Time.get_ticks_msec()
+				print("  saved %s in %.1f s" % [view.map.save(folder), (Time.get_ticks_msec() - t) / 1000.0])
+				await _save(folder.path_join("%s_%s_screen.png" % [cave["id"], kind]))
+	get_tree().quit(0)
+
 
 const SLOW_MS := 11.1
 

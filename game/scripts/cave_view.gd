@@ -45,6 +45,9 @@ func _ready() -> void:
 	_env.ambient_light_color = Color(0.55, 0.6, 0.7)
 	_env.ambient_light_energy = 0.12
 	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	if RenderingServer.get_current_rendering_method() != "gl_compatibility":
+		_env.adjustment_enabled = true
+		_env.adjustment_color_correction = _look_curve()
 	var world_env := WorldEnvironment.new()
 	world_env.environment = _env
 	add_child(world_env)
@@ -158,6 +161,32 @@ func _on_tiles_ready() -> void:
 	_on_mode_changed(camera.mode)
 	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: switch flight mode", 6.0)
 	loaded.emit()
+
+
+## The Vulkan renderers show the same lighting much brighter and flatter than the OpenGL one the
+## cave's look was set up with. This curve (picture brightness in -> out, measured from the same
+## views in both) brings it back, so caves look alike on every PC.
+const LOOK_CURVE := [[0.0, 0.008], [0.031, 0.015], [0.062, 0.034], [0.125, 0.06], [0.156, 0.085],
+	[0.188, 0.105], [0.219, 0.127], [0.25, 0.147], [0.312, 0.187], [0.375, 0.236], [0.438, 0.266],
+	[0.5, 0.298], [0.562, 0.324], [0.594, 0.349], [0.625, 0.382], [0.656, 0.413], [0.688, 0.44],
+	[0.719, 0.468], [0.75, 0.497], [0.781, 0.531], [0.812, 0.569], [0.844, 0.611], [0.875, 0.656],
+	[0.906, 0.706], [0.938, 0.756], [0.969, 0.804], [1.0, 0.865]]
+
+
+func _look_curve() -> GradientTexture1D:
+	var g := Gradient.new()
+	var offsets := PackedFloat32Array()
+	var colors := PackedColorArray()
+	for p in LOOK_CURVE:
+		offsets.append(p[0])
+		colors.append(Color(p[1], p[1], p[1]))
+	g.offsets = offsets
+	g.colors = colors
+	var t := GradientTexture1D.new()
+	t.width = 1024
+	t.use_hdr = true         # finer steps than 8 bits, so dark walls do not band
+	t.gradient = g
+	return t
 
 
 ## G switches between the two lighting modes.
@@ -302,6 +331,10 @@ func _on_mode_changed(mode: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _loaded:
 		return
+	if event.is_action_pressed("ui_cancel") and map != null and map.visible:
+		toggle_map()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		_set_paused(not get_tree().paused)
 		get_viewport().set_input_as_handled()
@@ -317,8 +350,31 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_H:
 			_hud.visible = not _hud.visible
 			_credit.visible = _hud.visible
+		KEY_M:
+			toggle_map()
 		KEY_F3:
 			_toggle_perf()
+
+
+var map = null           # the in-app map (map_view.gd), made the first time M is pressed
+
+
+## M: open or close the map. The cave keeps running behind it.
+func toggle_map() -> void:
+	if streamer == null:
+		_hud.flash("Maps need a cave in the streamed format", 3.0)
+		return
+	if map == null:
+		map = Control.new()
+		map.set_script(preload("res://scripts/map_view.gd"))
+		map.streamer = streamer
+		map.camera = camera
+		map.cave = cave
+		_hud.get_parent().add_child(map)
+	else:
+		map.visible = not map.visible
+	camera.set_process(not map.visible)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if map.visible else Input.MOUSE_MODE_CAPTURED
 
 
 ## Hide HUD, credit and help text (used for clean comparison pictures).
