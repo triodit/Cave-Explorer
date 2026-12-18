@@ -327,6 +327,9 @@ func _test_unlock(spec: String) -> void:
 
 # ---- fly-through test (streaming) -------------------------------------------
 
+const SLOW_MS := 11.1
+
+
 func _test_fly(cave: Dictionary) -> void:
 	var path_file := ""
 	var speed := 4.0
@@ -358,6 +361,10 @@ func _test_fly(cave: Dictionary) -> void:
 		total += pts[i].distance_to(pts[i - 1])
 	var frames := PackedFloat32Array()
 	var vram_peak := 0
+	var slow := []               # frames over SLOW_MS: what each part of the frame took
+	var blame := {}
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
 	var seg := 0
 	var along := 0.0
 	var last := Time.get_ticks_usec()
@@ -368,6 +375,14 @@ func _test_fly(cave: Dictionary) -> void:
 		var dt := (now - last) / 1e6
 		last = now
 		frames.append(dt * 1000.0)
+		if view.streamer:
+			# this frame's time covers the streamer work and drawing done since the last process_frame
+			var row := [frames.size(), dt * 1000.0]
+			row.append_array(view.streamer.last_steps)
+			row.append(RenderingServer.viewport_get_measured_render_time_cpu(vp))
+			row.append(RenderingServer.viewport_get_measured_render_time_gpu(vp))
+			if dt * 1000.0 > SLOW_MS:
+				slow.append(row)
 		if dt * 1000.0 > 100.0:
 			print("long frame %.0f ms at %.0f s, segment %d" % [dt * 1000.0, (now - start) / 1e6, seg])
 		along += speed * dt
@@ -389,6 +404,25 @@ func _test_fly(cave: Dictionary) -> void:
 	print("flew %.0f m in %.1f s: %d frames, avg %.0f fps, median %.2f ms, 99%% %.2f ms, worst %.1f ms, frames over 16.7 ms: %d, peak video memory %.0f MB" % [
 		total, secs, n, n / secs, sorted[n / 2], sorted[int(n * 0.99)], sorted[n - 1],
 		sorted.size() - sorted.bsearch(16.7), vram_peak / 1e6])
+	var over := [0, 0, 0, 0]
+	for f in frames:
+		for k in 4:
+			if f > [8.33, 11.1, 16.7, 33.3][k]:
+				over[k] += 1
+	print("frames over 8.3 / 11.1 / 16.7 / 33.3 ms: %s" % str(over))
+	if not slow.is_empty():
+		var names := ["choose", "hand over", "start", "free", "draw cpu", "draw gpu"]
+		for row in slow:
+			var top := 2
+			for k in range(2, 8):
+				if row[k] > row[top]:
+					top = k
+			blame[names[top - 2]] = blame.get(names[top - 2], 0) + 1
+		print("frames over %.1f ms, by their slowest part: %s" % [SLOW_MS, str(blame)])
+		slow.sort_custom(func(a, b): return a[1] > b[1])
+		print("worst frames (frame, ms, choose, hand over, start, free, draw cpu, draw gpu):")
+		for row in slow.slice(0, 25):
+			print("  %d  %.1f  %.1f  %.1f  %.1f  %.1f  %.1f  %.1f" % row)
 	if view.streamer:
 		var st: Dictionary = view.streamer.stats
 		print("tiles: %d loads, avg %.0f ms per load (worker), now [none, L0, L1, L2] = %s, budget use %.0f MB" % [

@@ -39,6 +39,8 @@ import math
 import re
 import struct
 import time
+import zlib
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import matplotlib
@@ -56,7 +58,9 @@ DEFAULT_CAVES_ROOT = Path(r"D:\CaveGame\caves")
 DEFAULT_OUT = Path(r"D:\CaveGame\maps")
 PAPER_MM = {"A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594),
             "letter": (279.4, 215.9), "tabloid": (431.8, 279.4)}
-SCALES = [25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 2500, 5000]
+SCALES = [25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 2500, 5000,
+          7500, 10000, 15000, 20000, 25000, 50000]
+MAX_VERTS = 40_000_000     # tiled caves with more points than this are thinned while loading
 DEPTH_CMAP = "turbo_r"     # shallow = red/yellow, deep = blue
 INK = "#1b1b1b"
 
@@ -67,10 +71,70 @@ def log(msg: str) -> None:
 
 # ------------------------------------------------------------------ loading
 
-def load_cave(cave_dir: Path, lod: int):
+def _read_tiles(args):
+    """Worker: read a run of tiles from tiles.bin -> (vertices float32 game axes, triangles).
+    With thin > 0, points are merged on a grid of that size (metres) lined up for the whole cave."""
+    bin_path, lods, thin = args
+    verts, tris, base = [], [], 0
+    with open(bin_path, "rb") as f:
+        for l in lods:
+            def part(name):
+                f.seek(l["parts"][name][0])
+                return zlib.decompress(f.read(l["parts"][name][1]))
+            q = np.frombuffer(part("pos"), np.uint16).reshape(-1, 3)
+            v = q / 65535.0 * np.array(l["size"]) + np.array(l["lo"])
+            raw = part("idx")
+            t = np.frombuffer(raw, np.uint16 if len(raw) == l["tris"] * 6 else np.uint32).reshape(-1, 3).astype(np.int64)
+            if thin:
+                _, inv, n = np.unique(np.floor(v / thin).astype(np.int64) @ np.array([1, 1 << 21, 1 << 42]),
+                                      return_inverse=True, return_counts=True)
+                v = np.column_stack([np.bincount(inv, v[:, k]) / n for k in range(3)])
+                t = inv[t]
+                t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
+            verts.append(v.astype(np.float32))
+            tris.append((t + base).astype(np.int32))
+            base += len(v)
+    return np.concatenate(verts), np.concatenate(tris)
+
+
+def load_tiles(cave_dir: Path, lod: int, cell: float | None):
+    """Read one detail level of a tiled cave (tiles-v1). Very large caves are thinned to the
+    map's own cell size as they load, so a cave of any length fits in memory."""
+    idx = json.loads((cave_dir / "game" / "tiles.json").read_text(encoding="utf-8"))
+    tiles = idx["tiles"]
+    lod = min(lod, len(idx["levels"]) - 1)
+    lods = [t["lods"][lod] for t in tiles]
+    total = sum(l["verts"] for l in lods)
+    thin = 0.0
+    if total > MAX_VERTS:
+        lo = np.min([t["lo"] for t in tiles], 0)
+        hi = np.max([t["hi"] for t in tiles], 0)
+        thin = cell or auto_cell(max(hi[0] - lo[0], hi[2] - lo[2]))
+        log(f"  {total:,} points at detail level {lod}: thinning to the map cell ({thin * 100:.0f} cm)")
+    keep = [{k: l[k] for k in ("parts", "size", "lo", "tris")} for l in lods]
+    jobs = [(str(cave_dir / "game" / "tiles.bin"), keep[i:i + 32], thin) for i in range(0, len(keep), 32)]
+    verts, tris, base = [], [], 0
+    with ProcessPoolExecutor(min(8, os.cpu_count() or 1)) as ex:
+        for v, t in ex.map(_read_tiles, jobs):
+            verts.append(v)
+            tris.append(t.astype(np.int64) + base)
+            base += len(v)
+    return np.concatenate(verts).astype(np.float64), np.concatenate(tris)
+
+
+def auto_cell(span: float) -> float:
+    return float(np.clip(span / 900, 0.03, 0.25))
+
+
+def load_cave(cave_dir: Path, lod: int, cell: float | None = None):
     """Read the game model (one detail level of every chunk) into map axes:
     columns East, North, Height (metres). Returns vertices, triangles, cave.json."""
     meta = json.loads((cave_dir / "cave.json").read_text(encoding="utf-8"))
+    if meta.get("format") == "tiles-v1" and (cave_dir / "game" / "tiles.json").exists():
+        v, t = load_tiles(cave_dir, lod, cell)
+        enh = np.column_stack([v[:, 0], -v[:, 2], v[:, 1]])
+        enh[:, 2] -= enh[:, 2].max()
+        return enh, t, meta
     path = cave_dir / meta.get("model", "game/cave.glb")
     data = path.read_bytes()
     jlen = struct.unpack_from("<I", data, 12)[0]
@@ -409,12 +473,12 @@ def write_dxf(path: Path, layers: dict):
 class Cave:
     def __init__(self, cave_dir: Path, lod: int, cell: float | None):
         t = time.time()
-        self.V, self.T, self.meta = load_cave(cave_dir, lod)
+        self.V, self.T, self.meta = load_cave(cave_dir, lod, cell)
         self.id = self.meta["id"]
         lo, hi = self.V.min(0), self.V.max(0)
         self.lo, self.hi = lo, hi
         span = max(hi[0] - lo[0], hi[1] - lo[1])
-        self.cell = cell or float(np.clip(span / 900, 0.03, 0.25))
+        self.cell = cell or auto_cell(span)
         log(f"{self.id}: {len(self.T):,} triangles, {hi[0]-lo[0]:.1f} x {hi[1]-lo[1]:.1f} m, "
             f"{-lo[2]:.1f} m deep, map cell {self.cell * 100:.0f} cm ({time.time() - t:.1f} s)")
         self.extent = pad_extent(lo[:2], hi[:2])

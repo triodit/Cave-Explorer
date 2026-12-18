@@ -407,9 +407,7 @@ func _process(delta: float) -> void:
 	var txt := "%d fps   %.1f ms   worst (last 1/4 s) %.1f ms\nvideo memory %d MB   game memory %d MB" % [
 		Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1.0), _perf_worst, vram, ram]
 	if streamer != null:
-		var c := [0, 0, 0, 0]
-		for i in streamer._active:
-			c[int(streamer._tiles[i]["cur"]) + 1] += 1
+		var c: Array = streamer.level_counts()
 		txt += "\ntiles shown: full %d / medium %d / coarse %d  (of %d)   tile budget %d of %d MB" % [
 			c[1], c[2], c[3], streamer._tiles.size(), streamer.used_bytes / 1000000, streamer.budget_bytes / 1000000]
 	_perf.text = txt
