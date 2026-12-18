@@ -58,7 +58,7 @@ on the cave's menu card. If the cave comes out lying on its side, run it again w
 | `--voxel 0.02` | thinning size in metres (default picks 1–2 cm based on scan size) |
 | `--up y` | use when the scan has Y pointing up instead of Z (glTF meshes are always Y-up). Tip: the up axis is usually the one with the smallest range in `pdal info --summary` |
 | `--reuse-master` | skip the slow cleaning step and rebuild from `master\cave.copc.laz` (minutes instead of tens of minutes on big scans) |
-| `--caves-root PATH` | where caves are written (default `D:\CaveGame\caves`) |
+| `--caves-root PATH` | where caves are written (default: the `caves` folder next to the repo folder, e.g. `D:\CaveGame\caves`) |
 
 ## Known limits (prototype)
 

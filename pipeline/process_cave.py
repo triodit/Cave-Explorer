@@ -44,8 +44,8 @@ import open3d as o3d
 import pdal
 from scipy.spatial import cKDTree
 
-DEFAULT_CAVES_ROOT = Path(r"D:\CaveGame\caves")
-DEFAULT_GLTFPACK = Path(r"D:\CaveGame\tools\gltfpack\gltfpack.exe")
+DEFAULT_CAVES_ROOT = Path(__file__).resolve().parents[2] / "caves"   # the caves folder next to the repo folder
+DEFAULT_GLTFPACK = Path(__file__).resolve().parents[2] / "tools" / "gltfpack" / "gltfpack.exe"
 
 # Most points we turn into surface for one cave. Caves with more cleaned points
 # than this are thinned evenly first (about 20M points -> ~0.5-0.8 GB download).

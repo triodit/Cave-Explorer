@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_CAVES_ROOT = Path(r"D:\CaveGame\caves")
+DEFAULT_CAVES_ROOT = Path(__file__).resolve().parents[2] / "caves"   # the caves folder next to the repo folder
 DEFAULT_DIST = HERE.parent / "dist"
 CATALOG_FORMAT = 1
 

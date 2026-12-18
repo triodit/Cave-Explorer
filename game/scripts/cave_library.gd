@@ -15,6 +15,8 @@ static func search_folders() -> PackedStringArray:
 		folders.append(next_to_exe)
 	var configured: String = ProjectSettings.get_setting("cave_explorer/caves_folder", "")
 	if configured != "" and CaveStore.use_dev_caves():
+		if configured.is_relative_path():   # relative to the project folder
+			configured = ProjectSettings.globalize_path("res://").path_join(configured).simplify_path()
 		folders.append(configured)
 	return folders
 

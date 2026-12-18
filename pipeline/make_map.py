@@ -54,8 +54,8 @@ from scipy.sparse import coo_matrix                 # noqa: E402
 from scipy.sparse.csgraph import dijkstra           # noqa: E402
 from scipy.spatial import cKDTree                   # noqa: E402
 
-DEFAULT_CAVES_ROOT = Path(r"D:\CaveGame\caves")
-DEFAULT_OUT = Path(r"D:\CaveGame\maps")
+DEFAULT_CAVES_ROOT = Path(__file__).resolve().parents[2] / "caves"   # the caves folder next to the repo folder
+DEFAULT_OUT = Path(__file__).resolve().parents[2] / "maps"
 PAPER_MM = {"A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594),
             "letter": (279.4, 215.9), "tabloid": (431.8, 279.4)}
 SCALES = [25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 2500, 5000,

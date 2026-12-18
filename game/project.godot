@@ -19,7 +19,7 @@ config/features=PackedStringArray("4.8", "Mobile")
 catalog_urls=PackedStringArray("https://raw.githubusercontent.com/triodit/Cave-Explorer/main/catalog/catalog-v2.json")
 ; Developers: also show the processed caves in this folder (not in exported builds).
 use_dev_caves=true
-caves_folder="D:/CaveGame/caves"
+caves_folder="../../caves"
 
 [display]
 

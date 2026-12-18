@@ -46,8 +46,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import tile_cave as tc     # noqa: E402
 
-DEFAULT_CAVES_ROOT = Path(r"D:\CaveGame\caves")
-WORK_ROOT = Path(os.environ.get("RAW_TILES_WORK", r"D:\CaveGame\work\raw_tiles"))
+DEFAULT_CAVES_ROOT = Path(__file__).resolve().parents[2] / "caves"   # the caves folder next to the repo folder
+WORK_ROOT = Path(os.environ.get("RAW_TILES_WORK") or Path(__file__).resolve().parents[2] / "work" / "raw_tiles")
 PDAL = Path(sys.executable).parent / "Library" / "bin" / "pdal.exe"
 BLOCK = 10.0          # metres, core size of a block (all three axes)
 BUFFER = 0.5          # overlap read around each block

@@ -41,7 +41,7 @@ import numpy as np     # noqa: E402
 import open3d as o3d   # noqa: E402
 from PIL import Image  # noqa: E402
 
-DEFAULT_CAVES_ROOT = Path(r"D:\CaveGame\caves")
+DEFAULT_CAVES_ROOT = Path(__file__).resolve().parents[2] / "caves"   # the caves folder next to the repo folder
 # per level: largest allowed distance (99th percentile) from the full-detail surface, and texel size
 LEVELS = [
     {"error": 0.020, "texel": 0.010},     # near: 2 cm shape error, 1 cm texels (+ normal map detail)
@@ -397,7 +397,7 @@ def encode(V, UV, T, col_img, nrm_img, quality):
 #   build  all three here, with --workers parallel processes; finished tiles are kept,
 #          so a stopped build picks up where it left off.
 
-DEFAULT_JOBS_ROOT = Path(r"D:\CaveGame\work\tile_jobs")
+DEFAULT_JOBS_ROOT = Path(__file__).resolve().parents[2] / "work" / "tile_jobs"
 
 
 def edge_spacing(V, T):
