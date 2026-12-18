@@ -381,6 +381,15 @@ func _test_map(cave: Dictionary, folder: String) -> void:
 const SLOW_MS := 11.1
 
 
+## Pitch and yaw at a path point, looking towards the point after next.
+func _heading(pts: PackedVector3Array, i: int) -> Vector2:
+	var d := pts[mini(i + 2, pts.size() - 1)] - pts[i]
+	if i == pts.size() - 1:
+		d = pts[i] - pts[i - 1]
+	d = d.normalized()
+	return Vector2(asin(clampf(d.y, -1.0, 1.0)), atan2(-d.x, -d.z))
+
+
 func _test_fly(cave: Dictionary) -> void:
 	var path_file := ""
 	var speed := 4.0
@@ -445,8 +454,12 @@ func _test_fly(cave: Dictionary) -> void:
 		var dir := (pts[seg + 1] - pts[seg]).normalized()
 		var p := pts[seg] + dir * along
 		cam.global_position = p
-		if absf(dir.dot(Vector3.UP)) < 0.98:
-			cam.look_at(p + dir, Vector3.UP)
+		# turn steadily from one path point's heading to the next (as the Unreal test flight does);
+		# pointing along each stretch made the view jump at every point
+		var h0 := _heading(pts, seg)
+		var h1 := _heading(pts, seg + 1)
+		var f := along / maxf(pts[seg].distance_to(pts[seg + 1]), 1e-6)
+		cam.rotation = Vector3(lerpf(h0.x, h1.x, f), lerp_angle(h0.y, h1.y, f), 0.0)
 		vram_peak = maxi(vram_peak, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED))
 	var secs := (Time.get_ticks_usec() - start) / 1e6
 	var sorted := frames.duplicate()
@@ -475,6 +488,9 @@ func _test_fly(cave: Dictionary) -> void:
 		for row in slow.slice(0, 25):
 			print("  %d  %.1f  %.1f  %.1f  %.1f  %.1f  %.1f  %.1f" % row)
 	if view.streamer:
+		for arg in OS.get_cmdline_user_args():
+			if arg == "--pop-check":
+				await _pop_check(view, cam, pts)
 		var st: Dictionary = view.streamer.stats
 		print("tiles: %d loads, avg %.0f ms per load (worker), now [none, L0, L1, L2] = %s, budget use %.0f MB" % [
 			st["loads"], st["load_ms"] / maxf(st["loads"], 1),
@@ -483,6 +499,38 @@ func _test_fly(cave: Dictionary) -> void:
 			st["hole_s"], st["coarse_s"], st["update_ms_max"]])
 		print("slowest per-frame steps: apply %.2f ms, start %.2f ms, free %.2f ms" % [st.get("apply_ms_max", 0), st.get("start_ms_max", 0), st.get("free_ms_max", 0)])
 	get_tree().quit(0)
+
+
+## How visible are detail changes? Go back along the path, stop every few metres and stand
+## still: whatever changes in the picture from one frame to the next is detail popping in.
+func _pop_check(view, cam: Camera3D, pts: PackedVector3Array) -> void:
+	var jumps := PackedFloat32Array()
+	var biggest := PackedFloat32Array()
+	for i in range(0, mini(pts.size() - 1, 240), 2):
+		var h := _heading(pts, i)
+		cam.global_position = pts[i]
+		cam.rotation = Vector3(h.x, h.y, 0.0)
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var prev: Image = null
+		var top := 0.0
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 1500:
+			await RenderingServer.frame_post_draw
+			var img := get_viewport().get_texture().get_image()
+			img.convert(Image.FORMAT_RGB8)
+			img.resize(480, 270, Image.INTERPOLATE_BILINEAR)
+			if prev:
+				var d: float = img.compute_image_metrics(prev, true)["root_mean_squared"]
+				jumps.append(d)
+				top = maxf(top, d)
+			prev = img
+		biggest.append(top)
+	jumps.sort()
+	biggest.sort()
+	print("pop check: %d stops, %d frames; biggest one-frame picture change per stop (0-255, RMS): median %.2f, 90%% %.2f, worst %.2f; frames changing more than 1.0: %d" % [
+		biggest.size(), jumps.size(), biggest[biggest.size() / 2], biggest[int(biggest.size() * 0.9)], biggest[-1],
+		jumps.size() - jumps.bsearch(1.0)])
 
 
 ## Diagnostic: can this build block-compress textures for the GPU? (prints and quits)

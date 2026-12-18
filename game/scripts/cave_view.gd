@@ -133,6 +133,8 @@ func _ready() -> void:
 			for arg in OS.get_cmdline_user_args():
 				if arg.begins_with("--tile-budget="):   # MB of video memory for tiles (testing)
 					streamer.budget_bytes = int(float(arg.trim_prefix("--tile-budget=")) * 1e6)
+				elif arg.begins_with("--tile-fade="):   # seconds to blend between detail levels (testing)
+					streamer.fade_time = float(arg.trim_prefix("--tile-fade="))
 			_place_camera()
 			streamer.base_ready.connect(_on_tiles_ready, CONNECT_ONE_SHOT)
 			return

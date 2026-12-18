@@ -18,8 +18,10 @@ signal base_ready      ## every tile that should show has something loaded
 signal settled         ## nothing left to load for the current view
 
 const TILE_SHADER := preload("res://shaders/cave_tile.gdshader")
+const TILE_FADE_SHADER := preload("res://shaders/cave_tile_fade.gdshader")
 const PIXEL_ERROR := 1.5         ## allowed shape error on screen, in pixels
-const MAX_JOBS := 4              ## tiles loading at the same time
+const MAX_LINES := 1440.0        ## detail is chosen for at most this picture height (keeps memory in check on 4K)
+const MAX_JOBS := 10             ## tiles loading at the same time
 const APPLY_PER_FRAME := 3       ## finished tiles handed to the renderer per frame
 
 var camera: Camera3D
@@ -28,6 +30,8 @@ var far_unload := 400.0          ## tiles further than this are dropped entirely
 var base_radius := 40.0          ## "ready to fly" once every tile this close has something loaded
 const CELL := 32.0               ## spatial grid for finding nearby tiles quickly
 const FREES_PER_FRAME := 24
+var fade_time := 0.4             ## seconds to blend from one detail level to the next (0 = swap at once)
+var _fades: Array = []           ## blends under way: {tile, in: new material, out: what it replaces, t}
 
 var _dir: String
 var _index: Dictionary
@@ -182,6 +186,7 @@ func _process(delta: float) -> void:
 	_start_jobs()
 	var t3 := Time.get_ticks_usec()
 	_free_some()
+	_step_fades(delta)
 	var t4 := Time.get_ticks_usec()
 	last_steps = [choose_ms, (t2 - t1) / 1000.0, (t3 - t2) / 1000.0, (t4 - t3) / 1000.0]
 	stats["apply_ms_max"] = maxf(stats.get("apply_ms_max", 0.0), (t2 - t1) / 1000.0)
@@ -201,7 +206,8 @@ func _begin_plan(pos: Vector3) -> void:
 	_plan_pos = pos
 	_plan_age = 0.0
 	_plan_stale = false
-	var h := float(get_viewport().get_visible_rect().size.y)
+	# real pixels: the visible rect is in stretched UI units (always about 900 high)
+	var h := minf(float(get_window().size.y), MAX_LINES)
 	var proj := h / (2.0 * tan(deg_to_rad(camera.fov) / 2.0))
 	_plan = {}
 	_plan_task = WorkerThreadPool.add_task(_make_plan.bind(_plan, pos, pos + _vel * LOOK_AHEAD, proj,
@@ -463,7 +469,10 @@ func _apply_finished() -> void:
 			"aabb": AABB(Vector3.ZERO, Vector3.ONE),
 		})
 		var mat := ShaderMaterial.new()
-		mat.shader = TILE_SHADER
+		var fade := fade_time > 0.0      # also while loading, so the blend shader is ready before you fly
+		mat.shader = TILE_FADE_SHADER if fade else TILE_SHADER
+		if fade:
+			mat.set_shader_parameter("fade", 0.0001)
 		mat.set_shader_parameter("albedo_tex", r["tex_col"])
 		mat.set_shader_parameter("normal_tex", r["tex_nrm"])
 		RenderingServer.mesh_surface_set_material(mesh, 0, mat.get_rid())
@@ -471,7 +480,9 @@ func _apply_finished() -> void:
 		var lo := Vector3(l["lo"][0], l["lo"][1], l["lo"][2])
 		var size := Vector3(l["size"][0], l["size"][1], l["size"][2])
 		RenderingServer.instance_set_transform(inst, global_transform * Transform3D(Basis.from_scale(size), lo))
-		_free_tile(r["ti"])
+		_free_tile(r["ti"], fade)
+		if fade:
+			_fade_in(r["ti"], mat)
 		t["inst"] = inst
 		t["mesh"] = mesh
 		t["mat"] = mat
@@ -490,26 +501,77 @@ func _free_some() -> void:
 		var i: int = _to_free.pop_back()
 		var t: Dictionary = _tiles[i]
 		if t["want"] < 0 and t["loading"] < 0:
-			_free_tile(i)
+			_free_tile(i, fade_time > 0.0)
 			_plan_stale = true
 		n += 1
 
 
-func _free_tile(i: int) -> void:
+## Take a tile's current level away: at once, or (blend) by fading it out.
+func _free_tile(i: int, blend := false) -> void:
+	_end_fades(i)
 	var t: Dictionary = _tiles[i]
 	if t["cur"] >= 0:
 		_counts[t["cur"]] -= 1
 	_cur[i] = -1
-	if t["inst"].is_valid():
-		RenderingServer.free_rid(t["inst"])
-	if t["mesh"].is_valid():
-		RenderingServer.free_rid(t["mesh"])
+	if blend and t["inst"].is_valid():
+		var m: ShaderMaterial = t["mat"]
+		m.shader = TILE_FADE_SHADER
+		m.set_shader_parameter("fade", -0.0001)
+		_fades.append({"tile": i, "in": null, "out": m, "inst": t["inst"], "mesh": t["mesh"], "t": 0.0})
+	else:
+		if t["inst"].is_valid():
+			RenderingServer.free_rid(t["inst"])
+		if t["mesh"].is_valid():
+			RenderingServer.free_rid(t["mesh"])
 	t["inst"] = RID()
 	t["mesh"] = RID()
 	t["mat"] = null
 	used_bytes -= t["bytes"]
 	t["bytes"] = 0
 	t["cur"] = -1
+
+
+## The new level of a tile appears while the old one (if any) fades: each pixel shows one of
+## the two, in a fine pattern that shifts from old to new, so there is never a gap.
+func _fade_in(i: int, mat: ShaderMaterial) -> void:
+	for f in _fades:
+		if f["tile"] == i:
+			f["in"] = mat
+			return
+	_fades.append({"tile": i, "in": mat, "out": null, "inst": RID(), "mesh": RID(), "t": 0.0})
+
+
+func _step_fades(delta: float) -> void:
+	var k := 0
+	while k < _fades.size():
+		var f: Dictionary = _fades[k]
+		f["t"] += minf(delta, 0.05) / maxf(fade_time, 0.001)
+		if f["t"] >= 1.0:
+			_finish_fade(f)
+			_fades[k] = _fades[-1]
+			_fades.pop_back()
+			continue
+		if f["in"] != null:
+			f["in"].set_shader_parameter("fade", f["t"])
+		if f["out"] != null:
+			f["out"].set_shader_parameter("fade", -f["t"])
+		k += 1
+
+
+func _finish_fade(f: Dictionary) -> void:
+	if f["in"] != null:
+		f["in"].shader = TILE_SHADER
+	if f["inst"].is_valid():
+		RenderingServer.free_rid(f["inst"])
+	if f["mesh"].is_valid():
+		RenderingServer.free_rid(f["mesh"])
+
+
+func _end_fades(i: int) -> void:
+	for k in range(_fades.size() - 1, -1, -1):
+		if _fades[k]["tile"] == i:
+			_finish_fade(_fades[k])
+			_fades.remove_at(k)
 
 
 func level_counts() -> Array:
