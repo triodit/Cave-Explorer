@@ -34,7 +34,7 @@ This is a beta. Expect rough edges, and please tell us what you find (see "Get i
 - **Lit or Flashlight** (G key):
   - **Lit**: the whole cave is evenly lit in its real scan colours.
   - **Flashlight**: dark cave and your headlamp.
-- **Make a map** (M key): the game draws a first map for you, with cross-sections and a side view. Move,
+- **Make a map** (M key; in the source now, in the download from the next version): the game draws a first map for you, with cross-sections and a side view. Move,
   flip or delete what you don't like, pick levels, add your own cuts, and save it all to scale on one page as SVG, PDF and DXF. Finish it in Inkscape or CAD:
   every part is on its own layer. Your cuts and pins are remembered per cave.
 - **Compass and horizon** on screen so you always know which way is up and north.
@@ -116,7 +116,7 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
   3 detail levels, colour, thumbnail. `package_cave.py` makes `.cave` files (optionally
   password protected) and `make_catalog.py` writes the cave list the game downloads.
   See [pipeline/README.md](pipeline/README.md).
-- `game/`: Godot 4.8 project (Compatibility renderer). Open `game/project.godot` in Godot 4.8.
+- `game/`: Godot 4.8 project (Mobile renderer, Vulkan). Open `game/project.godot` in Godot 4.8.
   The public cave list is `catalog/catalog-v2.json` (streamed tile packs, release `caves-v2`;
   `catalog/catalog.json` stays for v0.1); more lists can be added in the
   `cave_explorer/catalog_urls` setting. Private group catalogs are a planned feature.
