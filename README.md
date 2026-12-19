@@ -8,14 +8,18 @@
 
 ## Download the beta
 
-**[Cave Explorer v0.2.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.2.0-beta)** (37 MB)
+**[Cave Explorer v0.3.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.3.0-beta)** (37 MB)
 
 Unzip it anywhere and run `CaveExplorer.exe`. The game itself is small: you download only
 the caves you want, from inside the game.
 
 - Windows 10 or 11, 64-bit
-- A basic dedicated graphics card (integrated graphics may struggle with the big caves)
+- A basic dedicated graphics card (integrated graphics may struggle with the big caves).
+  Making maps needs a card with Vulkan.
 - Cave downloads range from 1 MB to about 815 MB (all 7 beta caves together: 1.2 GB)
+
+New in 0.3: the game makes a map of the cave you are in (press M), and flying is smoother. Caves you
+downloaded with 0.2 keep working.
 
 New in 0.2: caves stream in tiles as you fly, so they open in under a second and use far less
 video memory. `.cave` files from 0.1 still open. The older
@@ -34,7 +38,7 @@ This is a beta. Expect rough edges, and please tell us what you find (see "Get i
 - **Lit or Flashlight** (G key):
   - **Lit**: the whole cave is evenly lit in its real scan colours.
   - **Flashlight**: dark cave and your headlamp.
-- **Make a map** (M key; in the source now, in the download from the next version): the game draws a first map for you, with cross-sections and a side view. Move,
+- **Make a map** (M key): the game draws a first map for you, with cross-sections and a side view. Move,
   flip or delete what you don't like, pick levels, add your own cuts, and save it all to scale on one page as SVG, PDF and DXF. Finish it in Inkscape or CAD:
   every part is on its own layer. Your cuts and pins are remembered per cave.
 - **Compass and horizon** on screen so you always know which way is up and north.
