@@ -11,6 +11,7 @@
 - [x] Open a `.cave` passed on the command line ("Open with", future file association)
 - [x] Windows beta build without caves, pre-release `v0.1.0-beta`
 - [x] v0.2.0-beta: streamed tiles for all 7 caves (`caves-v2` + `catalog/catalog-v2.json`), GPU-ready textures
+- [x] v0.3.0-beta: maps made in the game, smoother flying (Vulkan renderer, detail levels blend)
 - [x] Push code to github.com/triodit/Cave-Explorer (MIT for code, caves keep their own licences)
 - [ ] Double-click file association for `.cave` (needs an installer; for now use "Open with")
 
