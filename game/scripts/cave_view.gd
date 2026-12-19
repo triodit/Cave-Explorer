@@ -6,6 +6,7 @@ extends Node3D
 
 signal loaded
 signal back_to_menu
+signal note(text: String)        ## every message shown big on screen (tests listen to this)
 
 const FlyCamera := preload("res://scripts/fly_camera.gd")
 const HudScript := preload("res://scripts/hud.gd")
@@ -20,6 +21,15 @@ var cave: Dictionary
 var camera: Camera3D
 var streamer = null    # the tile streamer, when the cave uses the streamed tile format
 var lit := true      # true = whole cave lit (default), false = flashlight only
+
+# The hidden fun modes (scripts/fun): "", "walk", "scanner" or "explorer".
+var fun := ""
+var walker: CaveWalker = null
+var rock: CaveCollision = null
+var scanner: CaveScanner = null
+var explorer: CaveExplorer = null
+var _fun_hud: Control = null
+var _fun_row: VBoxContainer      ## fun buttons in the pause menu
 
 var _lamp: SpotLight3D
 var _sun: DirectionalLight3D
@@ -36,6 +46,9 @@ var _loaded := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS   # so Esc works while paused
+	fun = cave.get("_fun", "")
+	if fun != "":
+		_use_fun_start()
 
 	# Very dark, slightly blue cave air, with a little ambient light so
 	# nothing is ever pure black.
@@ -129,6 +142,10 @@ func _ready() -> void:
 			cave.erase("_tiles_index")
 		else:
 			ok = streamer.open(cave["folder"])
+		if ok and fun == "scanner":      # the cave itself is never drawn, only made solid
+			_place_camera()
+			_start_fun()
+			return
 		if ok:
 			streamer.camera = camera
 			for arg in OS.get_cmdline_user_args():
@@ -141,6 +158,10 @@ func _ready() -> void:
 			return
 		streamer.queue_free()
 		streamer = null
+	if fun != "":
+		_status.text = "This cave is in the old format.\nThe fun modes need a streamed cave. Esc: menu"
+		_loaded = true
+		return
 	# Read the file on a background thread so the "Loading" text stays responsive.
 	var path: String = cave["folder"].path_join(cave.get("model", "game/cave.glb"))
 	_thread = Thread.new()
@@ -156,14 +177,22 @@ func _use_tiles() -> bool:
 
 
 func _on_tiles_ready() -> void:
+	if fun != "" and walker == null:
+		_start_fun()                 # comes back here once the player stands on the floor
+		return
+	if dark():
+		lit = false
 	set_lit(lit)
 	_status.visible = false
 	_hud.visible = true
 	_loaded = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	_on_mode_changed(camera.mode)
-	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: switch flight mode", 6.0)
-	if FileAccess.file_exists(MapNotes.path_for(cave)):     # show the pins from last time
+	if walker != null:
+		_show_fun_help(7.0)
+	else:
+		_on_mode_changed(camera.mode)
+		_hud.flash(MODE_HELP[camera.mode] + "\n\nF: switch flight mode", 6.0)
+	if not dark() and FileAccess.file_exists(MapNotes.path_for(cave)):     # show the pins from last time
 		_need_map()
 	loaded.emit()
 
@@ -205,6 +234,13 @@ func set_lit(on: bool) -> void:
 	_env.ambient_light_color = Color(1, 1, 1) if on else Color(0.55, 0.6, 0.7)
 	_env.ambient_light_energy = 0.8 if on else 0.12
 	_env.tonemap_mode = Environment.TONE_MAPPER_LINEAR if on else Environment.TONE_MAPPER_FILMIC
+	if dark():
+		_env.ambient_light_energy = 0.0
+		_env.background_color = Color.BLACK
+		if fun == "scanner":         # dots show their colours as they are
+			_lamp.visible = false
+			_env.adjustment_enabled = false
+			_env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 
 
 func _read_gltf(path: String) -> Array:
@@ -353,8 +389,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if get_tree().paused or not (event is InputEventKey) or not event.pressed or event.echo:
 		return
+	if dark() and not event.physical_keycode in [KEY_H, KEY_F3]:
+		return                       # lights and maps would spoil it
 	match event.physical_keycode:
-		KEY_F:
+		KEY_F when walker == null:
 			camera.toggle_mode()
 		KEY_G:
 			set_lit(not lit)
@@ -362,6 +400,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_H:
 			_hud.visible = not _hud.visible
 			_credit.visible = _hud.visible
+			if _fun_hud:
+				_fun_hud.visible = _hud.visible
 		KEY_M:
 			toggle_map()
 		KEY_X when map == null or not map.visible:
@@ -381,7 +421,7 @@ func toggle_map() -> void:
 		return
 	map.visible = not map.visible
 	map._first_map()
-	camera.set_process(not map.visible)
+	_steer(not map.visible)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if map.visible else Input.MOUSE_MODE_CAPTURED
 
 
@@ -429,7 +469,7 @@ func _ask_pin() -> void:
 	_pin_at = null
 	_pin_text = ""
 	map.mapper.pick("pick", camera.global_position, -camera.global_transform.basis.z)
-	camera.set_process(false)
+	_steer(false)
 	camera.set_process_unhandled_input(false)     # a click beside the box must not grab the mouse
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var panel := PanelContainer.new()
@@ -496,8 +536,8 @@ func _close_pin_box() -> void:
 	if _pin_box:
 		_pin_box.queue_free()
 		_pin_box = null
-	camera.set_process(true)
-	camera.set_process_unhandled_input(true)
+	_steer(true)
+	camera.set_process_unhandled_input(walker == null)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -531,6 +571,7 @@ func hide_overlay() -> void:
 
 func _set_paused(p: bool) -> void:
 	get_tree().paused = p
+	_fill_fun_row()
 	_pause.visible = p
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if p else Input.MOUSE_MODE_CAPTURED
 
@@ -545,6 +586,8 @@ func _make_pause_menu() -> Control:
 	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	box.grow_vertical = Control.GROW_DIRECTION_BOTH
 	box.add_child(_make_label("Paused", 48))
+	_fun_row = VBoxContainer.new()
+	_fun_row.add_theme_constant_override("separation", 10)
 	for item in [["Resume", func(): _set_paused(false)],
 			["Back to cave list", func(): back_to_menu.emit()],
 			["Quit", func(): get_tree().quit()]]:
@@ -554,7 +597,187 @@ func _make_pause_menu() -> Control:
 		b.add_theme_font_size_override("font_size", 30)
 		b.pressed.connect(item[1])
 		box.add_child(b)
+	box.add_child(_fun_row)
 	return shade
+
+
+# ---- fun modes ------------------------------------------------------------
+
+## Scanner and explorer: no lights, no maps, no flying.
+func dark() -> bool:
+	return fun in ["scanner", "explorer"]
+
+
+## Where the fun modes start: the spot set in this cave (pause menu), else the one that came
+## with the cave ("fun" in cave.json), else the normal start.
+func _use_fun_start() -> void:
+	var made: Dictionary = cave.get("fun", {}) if cave.get("fun") is Dictionary else {}
+	for k in ["start_position", "start_look"]:
+		if made.has(k):
+			cave[k] = made[k]
+	var n := MapNotes.new()
+	n.open(cave)
+	if n.start != null:
+		cave["start_position"] = MapNotes._l(n.start["pos"])
+		cave["start_look"] = MapNotes._l(n.start["look"])
+
+
+func _start_fun() -> void:
+	rock = CaveCollision.new()
+	rock.streamer = streamer
+	rock.process_mode = Node.PROCESS_MODE_PAUSABLE
+	rock.radius = {"scanner": CaveScanner.RANGE, "explorer": 14.0}.get(fun, 8.0)
+	rock.with_colour = fun == "scanner"
+	rock.with_floors = fun == "explorer"
+	walker = CaveWalker.new()
+	walker.process_mode = Node.PROCESS_MODE_PAUSABLE
+	walker.camera = camera
+	walker.rock = rock
+	walker.start = camera.global_position
+	walker.look = -camera.global_transform.basis.z
+	camera.set_process(false)
+	camera.set_process_unhandled_input(false)
+	camera._mouse_pending = Vector2.ZERO
+	camera._velocity = Vector3.ZERO
+	add_child(rock)
+	add_child(walker)
+	walker.ready_to_walk.connect(_on_tiles_ready, CONNECT_ONE_SHOT)
+	walker.no_floor.connect(func():
+		_loaded = true
+		_status.visible = true
+		_status.text = "There is no floor to stand on near the start of this cave.\nEsc: menu"
+		loaded.emit(), CONNECT_ONE_SHOT)
+	_hud.instruments = not dark()
+	if fun == "scanner":
+		scanner = CaveScanner.new()
+		scanner.full_colour = _scan_colour()
+		scanner.camera = camera
+		scanner.rock = rock
+		scanner.process_mode = Node.PROCESS_MODE_PAUSABLE
+		add_child(scanner)
+		scanner.colour_changed.connect(_keep_scan_colour)
+	elif fun == "explorer":
+		_lamp.light_energy = 4.0
+		explorer = CaveExplorer.new()
+		explorer.camera = camera
+		explorer.walker = walker
+		explorer.rock = rock
+		explorer.lamp = _lamp
+		explorer.process_mode = Node.PROCESS_MODE_PAUSABLE
+		add_child(explorer)
+		explorer.say.connect(func(t):
+			_hud.flash(t, 2.5)
+			note.emit(t))
+	if dark():
+		_fun_hud = Control.new()
+		_fun_hud.set_script(preload("res://scripts/fun/fun_hud.gd"))
+		_fun_hud.scanner = scanner
+		_fun_hud.explorer = explorer
+		_hud.get_parent().add_child(_fun_hud)
+		_hud.get_parent().move_child(_fun_hud, 0)
+
+
+func _show_fun_help(seconds: float) -> void:
+	var feet := "W A S D: walk   Shift: hurry   Space: jump, hold it at a wall to climb\nC: crouch   Ctrl: crawl   U: unstuck"
+	var own: String = {
+		"walk": "WALK\n",
+		"scanner": "SCANNER\nLeft mouse: scan   Wheel: beam width   Right mouse: big sweep   T: true colour / rainbow\n",
+		"explorer": "EXPLORER\nF: headlamp   R: fresh battery   Left mouse: throw a glowstick\nRight mouse: candle   E: light or put out a candle, take back a glowstick\n",
+	}[fun]
+	_hud.flash(own + feet, seconds)
+	_hud.set_mode_text(FunModes.NAMES[fun].to_upper())
+	_hud.set_tip({
+		"walk": "G: flashlight / lit  |  M: map  |  X: cross-section  |  P: pin  |  U: unstuck  |  H: hide HUD  |  Esc: menu",
+		"scanner": "Left: scan  |  Right: sweep  |  Wheel: beam  |  T: colours  |  U: unstuck  |  H: hide HUD  |  Esc: menu",
+		"explorer": "F: lamp  |  R: battery  |  Left: glowstick  |  Right: candle  |  E: use  |  U: unstuck  |  H: hide HUD  |  Esc: menu",
+	}[fun])
+
+
+## Give the controls to the player, or take them away while a map or text box is open.
+func _steer(on: bool) -> void:
+	if walker != null:
+		walker.active = on
+	else:
+		camera.set_process(on)
+
+
+func walk_from_here() -> void:
+	if streamer == null or walker != null:
+		return
+	fun = "walk"
+	_start_fun()
+
+
+func fly_from_here() -> void:
+	if fun != "walk" or walker == null:
+		return
+	fun = ""
+	walker.queue_free()
+	rock.queue_free()
+	walker = null
+	rock = null
+	camera.sync_angles()
+	camera.set_process(true)
+	camera.set_process_unhandled_input(true)
+	_on_mode_changed(camera.mode)
+	_hud.update_tip()
+
+
+func set_fun_start() -> void:
+	_keep(func(n):
+		n.start = {"pos": camera.global_position, "look": -camera.global_transform.basis.z})
+	_hud.flash("Walk, Scanner and Explorer start here from now on", 3.0)
+
+
+func _scan_colour() -> bool:
+	var n := MapNotes.new()
+	n.open(cave)
+	if n.scan_colour != null:
+		return n.scan_colour
+	var made = cave.get("fun")
+	if made is Dictionary and made.has("scan_colour"):
+		return made["scan_colour"]
+	var p = cave.get("pipeline")
+	return p is Dictionary and p.get("colour", "") == "rgb"     # grey scans look better as a rainbow
+
+
+func _keep_scan_colour(on: bool) -> void:
+	_keep(func(n): n.scan_colour = on)
+
+
+## Change something in this cave's saved notes (the open map has its own copy of them).
+func _keep(change: Callable) -> void:
+	var n: MapNotes
+	if map != null:
+		n = map.notes
+	else:
+		n = MapNotes.new()
+		n.open(cave)
+	change.call(n)
+	n.save()
+
+
+func _fill_fun_row() -> void:
+	for c in _fun_row.get_children():
+		c.queue_free()
+	if not _loaded or streamer == null or not (FunModes.unlocked() or fun != ""):
+		return
+	var items := []
+	if fun == "":
+		items.append(["Walk from here", walk_from_here])
+	elif fun == "walk":
+		items.append(["Fly", fly_from_here])
+	if not dark():
+		items.append(["Start fun modes here", set_fun_start])
+	for item in items:
+		var b := Button.new()
+		b.text = item[0]
+		b.custom_minimum_size = Vector2(380, 50)
+		b.add_theme_font_size_override("font_size", 22)
+		b.pressed.connect(func():
+			_set_paused(false)
+			item[1].call())
+		_fun_row.add_child(b)
 
 
 func _make_label(text: String, size: int) -> Label:

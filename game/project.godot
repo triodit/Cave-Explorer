@@ -28,6 +28,24 @@ window/size/viewport_height=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
+[physics]
+
+3d/physics_engine="Jolt Physics"
+; the scanner mode asks which triangle a ray hit, to read its colour
+jolt_physics_3d/queries/enable_ray_cast_face_index=true
+
+[shader_globals]
+
+; small lights of the explorer mode, see scripts/fun/glow_lights.gd
+cave_lights={
+"type": "sampler2D",
+"value": ""
+}
+cave_light_count={
+"type": "int",
+"value": 0
+}
+
 [rendering]
 textures/vram_compression/compress_with_gpu=false
 

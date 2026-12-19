@@ -18,6 +18,10 @@ extends Node
 ##   --test-map=ID:FOLDER [--rounds=N]   make an in-app map (plan, 3 x N cuts, pin, side view), save it
 ##                                and pictures, print times and how smooth the game stayed, then quit
 ##   --play=ID                    open cave ID straight away and play it (no menu)
+##   --fun=ID:MODE                the same in a fun mode: walk, scanner or explorer
+##   --fun-menu                   show the hidden fun modes in the menu
+##   --test-fun=ID:FOLDER         walk about, scan and explore by itself, check that it works,
+##                                print times and save pictures, then quit
 ##   --test-run=ID:FOLDER         open cave ID, try both flight modes and both lighting modes,
 ##                                save screenshots and print frame rates, then quit
 
@@ -72,6 +76,23 @@ func _ready() -> void:
 					_test_map(cave, spec6.substr(id6.length() + 1))
 					return
 			push_error("No cave with id %s" % id6)
+			get_tree().quit(1)
+			return
+		if arg.begins_with("--fun=") or arg.begins_with("--test-fun="):
+			var spec7 := arg.substr(arg.find("=") + 1)
+			var id7 := spec7.get_slice(":", 0)
+			for cave in CaveLibrary.find_caves():
+				if cave.get("id", "") == id7:
+					if arg.begins_with("--test-fun="):
+						var t: Node = load("res://tests/fun_test.gd").new()     # not in exported games
+						t.main = self
+						add_child(t)
+						t.run(cave, spec7.substr(id7.length() + 1))
+					else:
+						cave["_fun"] = spec7.substr(id7.length() + 1)
+						_open_cave(cave)
+					return
+			push_error("No cave with id %s" % id7)
 			get_tree().quit(1)
 			return
 		if arg.begins_with("--play="):

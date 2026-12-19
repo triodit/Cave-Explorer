@@ -16,6 +16,7 @@ const MARK := Color(1.0, 0.80, 0.25)
 const PANEL := Color(0, 0, 0, 0.45)
 
 var camera: Camera3D
+var instruments := true          ## false: no compass and horizon (the dark fun modes)
 
 var _font: Font
 var _mode_label: Label
@@ -54,6 +55,10 @@ func update_tip() -> void:
 	_tip.text = "F: switch flight mode  |  G: flashlight / lit  |  M: map  |  X: cross-section here  |  P: pin  |  H: hide HUD  |  Esc: menu"
 
 
+func set_tip(text: String) -> void:
+	_tip.text = text
+
+
 func set_mode_text(text: String) -> void:
 	_mode_label.text = text
 
@@ -74,7 +79,7 @@ func _process(_delta: float) -> void:
 
 
 func _draw() -> void:
-	if camera == null:
+	if camera == null or not instruments:
 		return
 	_draw_compass(camera.heading_degrees())
 	_draw_horizon(camera.pitch_degrees(), camera.roll_degrees())

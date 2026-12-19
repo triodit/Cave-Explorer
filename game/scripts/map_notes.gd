@@ -11,6 +11,9 @@ var cuts: Array = []     ## {"name", "kind" ("section"/"side"), "a", "b", "insid
 var pins: Array = []     ## {"text", "pos"}
 var opts := {"feet": true, "paper": "Tabloid", "scale": 0, "made": false, "count": 0}     ## made: the automatic map was drawn once
 
+var start = null         ## where the fun modes start: {"pos", "look"}, or null
+var scan_colour = null   ## scanner mode: true colour (true), rainbow (false), or null: not chosen
+
 var _path := ""
 var _key := PackedByteArray()
 
@@ -41,6 +44,10 @@ func open(cave: Dictionary) -> void:
 	opts["scale"] = int(o.get("scale", 0))
 	opts["made"] = bool(o.get("made", false))
 	opts["count"] = int(o.get("count", 0))
+	if j.get("start") is Dictionary:
+		start = {"pos": _v(j["start"]["pos"]), "look": _v(j["start"]["look"])}
+	if j.get("scan_colour") is bool:
+		scan_colour = j["scan_colour"]
 
 
 func save() -> void:
@@ -49,7 +56,8 @@ func save() -> void:
 	if f == null:
 		push_error("could not save map notes: " + error_string(FileAccess.get_open_error()))
 		return
-	f.store_string(JSON.stringify({"version": 1, "opts": opts,
+	f.store_string(JSON.stringify({"version": 1, "opts": opts, "scan_colour": scan_colour,
+		"start": {"pos": _l(start["pos"]), "look": _l(start["look"])} if start != null else null,
 		"cuts": cuts.map(func(c): return {"name": c["name"], "kind": c["kind"], "a": _l(c["a"]), "b": _l(c["b"]),
 				"inside": _l(c["inside"]) if c["inside"] != null else null, "half": c["half"], "auto": c["auto"]}),
 		"pins": pins.map(func(p): return {"text": p["text"], "pos": _l(p["pos"])})}, "  "))

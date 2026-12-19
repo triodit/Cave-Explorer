@@ -19,6 +19,9 @@ var _status: Label
 var _cards := {}      # id -> {"root", "state", "bar", "buttons", "pic", "key"}
 var _tick := 0.0
 var _notice: Label
+var _title_clicks := 0
+var _last_click := 0
+var _fun_next := ""   # mode to start once a password-protected cave is unlocked
 
 
 func _ready() -> void:
@@ -51,6 +54,8 @@ func _ready() -> void:
 	title.add_theme_color_override("font_color", ACCENT)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
+	title.mouse_filter = Control.MOUSE_FILTER_STOP
+	title.gui_input.connect(_on_title_input)
 	var open_file := Button.new()
 	open_file.text = "  Open cave file...  "
 	open_file.add_theme_font_size_override("font_size", 24)
@@ -271,12 +276,14 @@ func _update_card(e: Dictionary) -> void:
 	match s:
 		"local", "ready", "file":
 			_button(row, "Play", func(): _primary(id), true)
+			_fun_button(row, id)
 			if s == "ready":
 				_button(row, "Delete download", func(): _confirm_delete(e))
 			elif s == "file":
 				_button(row, "Remove", func(): _confirm_delete(e))
 		"update":
 			_button(row, "Play", func(): _primary(id), true)
+			_fun_button(row, id)
 			_button(row, "Update (%s)" % CaveLibrary.human_size(int(e.get("size_bytes", 0))), func(): store.download(id))
 			_button(row, "Delete", func(): _confirm_delete(e))
 		"remote":
@@ -290,7 +297,8 @@ func _update_card(e: Dictionary) -> void:
 
 
 ## Clicking the picture: play if ready, otherwise start the download.
-func _primary(id: String) -> void:
+func _primary(id: String, mode := "") -> void:
+	_fun_next = mode
 	for e in store.caves():
 		if e["id"] != id:
 			continue
@@ -301,7 +309,7 @@ func _primary(id: String) -> void:
 					return
 				var cave := store.playable(e)
 				if not cave.is_empty():
-					cave_chosen.emit(cave)
+					_start(cave)
 			"remote":
 				store.download(id)
 		return
@@ -461,4 +469,48 @@ func _on_unlocked(id: String, cave: Dictionary, error: String) -> void:
 		_rebuild()
 		return
 	_show_notice("", Color.WHITE)
+	_start(cave)
+
+
+# ---------------------------------------------------------------- the hidden fun modes
+
+func _start(cave: Dictionary) -> void:
+	if _fun_next != "":
+		cave = cave.duplicate()
+		cave["_fun"] = _fun_next
 	cave_chosen.emit(cave)
+
+
+## Five quick clicks on the title show the fun modes; five more hide them.
+func _on_title_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+		return
+	var now := Time.get_ticks_msec()
+	_title_clicks = _title_clicks + 1 if now - _last_click < 800 else 1
+	_last_click = now
+	if _title_clicks < 5:
+		return
+	_title_clicks = 0
+	FunModes.set_unlocked(not FunModes.unlocked())
+	if FunModes.unlocked():
+		_show_notice("Fun modes are on: every cave you have now has a Fun button.", ACCENT)
+	else:
+		_show_notice("Fun modes are hidden again.", Color.WHITE)
+	_rebuild()
+
+
+func _fun_button(row: HBoxContainer, id: String) -> void:
+	if not FunModes.unlocked():
+		return
+	var b := MenuButton.new()
+	b.text = "  Fun  "
+	b.flat = false
+	b.add_theme_font_size_override("font_size", 22)
+	var pop := b.get_popup()
+	pop.add_theme_font_size_override("font_size", 22)
+	var modes := FunModes.NAMES.keys()
+	for i in modes.size():
+		pop.add_item(FunModes.NAMES[modes[i]], i)
+		pop.set_item_tooltip(i, FunModes.ABOUT[modes[i]])
+	pop.id_pressed.connect(func(i): _primary(id, modes[i]))
+	row.add_child(b)
