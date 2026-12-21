@@ -35,8 +35,8 @@ This is a beta. Expect rough edges, and please tell us what you find (see "Get i
 - **Free-fly** through the cave in two flight modes:
   - **Upright**: you stay level, like walking with a jetpack.
   - **Starfighter**: full freedom, roll with Q and E.
-- **Lit or Flashlight** (G key):
-  - **Lit**: the whole cave is evenly lit in its real scan colours. Press G to switch to it.
+- **Lit or Flashlight** (F key):
+  - **Lit**: the whole cave is evenly lit in its real scan colours. Press F to switch to it.
   - **Flashlight**: dark cave and your headlamp. Caves open this way.
 - **Make a map** (M key): the game draws a first map for you, with cross-sections and a side view. Move,
   flip or delete what you don't like, pick levels, add your own cuts, and save it all to scale on one page as SVG, PDF and DXF. Finish it in Inkscape or CAD:
@@ -99,8 +99,8 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
 | Shift | Faster |
 | Mouse wheel | Change speed |
 | Q / E | Roll (Starfighter mode) |
-| F | Switch flight mode (Upright / Starfighter) |
-| G | Switch lighting (Flashlight / Lit) |
+| F | Switch lighting (Flashlight / Lit) |
+| G | Switch flight mode (Upright / Starfighter) |
 | M | Map: plan, cross-sections, side views, save a map sheet |
 | X | Add a cross-section where you are, square to where you look |
 | P | Pin what you look at (pit, water, or your own note) |

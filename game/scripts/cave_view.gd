@@ -1,7 +1,7 @@
 extends Node3D
 ## One cave: loads its .glb at runtime, adds lights, the fly camera, the HUD
 ## and the pause menu.
-##   F: switch flight mode   G: flashlight / lit   H: hide/show HUD   Esc: pause menu
+##   F: flashlight / lit   G: switch flight mode   H: hide/show HUD   Esc: pause menu
 ##   M: map   X: cross-section where you are   P: pin what you look at
 ##   N: minimap size / off   B: leave a mark   Shift+B: take the nearest mark away
 
@@ -164,7 +164,7 @@ func _on_tiles_ready() -> void:
 	_loaded = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_on_mode_changed(camera.mode)
-	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: switch flight mode", 6.0)
+	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: flashlight / lit   G: switch flight mode", 6.0)
 	_need_map()                 # the minimap draws from the map; also shows pins and marks from last time
 	_make_minimap()
 	loaded.emit()
@@ -196,7 +196,7 @@ func _look_curve() -> GradientTexture1D:
 	return t
 
 
-## G switches between the two lighting modes.
+## F switches between the two lighting modes.
 ##   Lit: the whole cave evenly lit in its scan colours.
 ##   Flashlight: dark cave, only your headlamp and a faint glow (default).
 func set_lit(on: bool) -> void:
@@ -246,7 +246,7 @@ func _on_gltf_read() -> void:
 	_loaded = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_on_mode_changed(camera.mode)
-	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: switch flight mode", 6.0)
+	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: flashlight / lit   G: switch flight mode", 6.0)
 	loaded.emit()
 
 
@@ -394,9 +394,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if get_tree().paused or not (event is InputEventKey) or not event.pressed or event.echo:
 		return
 	match event.physical_keycode:
-		KEY_F:
-			camera.toggle_mode()
 		KEY_G:
+			camera.toggle_mode()
+		KEY_F:
 			set_lit(not lit)
 			_hud.flash("LIT: whole cave lit" if lit else "FLASHLIGHT", 1.5)
 		KEY_H:

@@ -473,8 +473,12 @@ func _test_minimap(cave: Dictionary, folder: String) -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var mm = view.minimap
 	_check("the cave opens in flashlight mode", not view.lit and view._lamp.visible and not view._sun.visible)
+	await _key(KEY_F)
+	_check("F lights the whole cave", view.lit and not view._lamp.visible)
+	await _key(KEY_F)
+	var was: int = view.camera.mode
 	await _key(KEY_G)
-	_check("G lights the whole cave", view.lit and not view._lamp.visible)
+	_check("G switches flight mode, not the light", view.camera.mode != was and not view.lit)
 	await _key(KEY_G)
 	_check("the minimap is there when the cave opens", mm != null and mm.visible)
 	while mm._all.is_empty() or mm._level.is_empty():
