@@ -8,7 +8,7 @@
 
 ## Download the beta
 
-**[Cave Explorer v0.3.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.3.0-beta)** (37 MB)
+**[Cave Explorer v0.4.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.4.0-beta)** (37 MB)
 
 Unzip it anywhere and run `CaveExplorer.exe`. The game itself is small: you download only
 the caves you want, from inside the game.
@@ -17,6 +17,10 @@ the caves you want, from inside the game.
 - A basic dedicated graphics card (integrated graphics may struggle with the big caves).
   Making maps needs a card with Vulkan.
 - Cave downloads range from 1 MB to about 815 MB (all 7 beta caves together: 1.2 GB)
+
+New in 0.4: a minimap that shows where you've been, numbered marks you can leave (B), a rock texture for
+scans without colour, and less text on screen (F1 lists all controls). Caves now open with the flashlight on,
+and F and G have swapped: F is the light, G the flight mode. Caves you already have keep working.
 
 New in 0.3: the game makes a map of the cave you are in (press M), and flying is smoother. Caves you
 downloaded with 0.2 keep working.
