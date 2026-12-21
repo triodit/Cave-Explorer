@@ -104,8 +104,10 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
 | M | Map: plan, cross-sections, side views, save a map sheet |
 | X | Add a cross-section where you are, square to where you look |
 | P | Pin what you look at (pit, water, or your own note) |
+| N | Minimap: bigger, hidden, back to small |
+| B | Leave a numbered mark where you are (Shift+B takes the nearest one away) |
 | H | Hide the on-screen display |
-| Esc | Pause menu (back to the cave list, quit) |
+| Esc | Pause menu (rock texture setting, back to the cave list, quit) |
 
 ## Licence
 

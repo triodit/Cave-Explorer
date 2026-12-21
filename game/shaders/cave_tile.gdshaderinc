@@ -3,6 +3,7 @@
 //               as the older vertex-coloured models, which were shown this way).
 //   normal_tex: surface direction in world space (x, y, z mapped to 0..1). It carries the fine bumps that the lighter mesh no longer has.
 render_mode cull_disabled, specular_disabled;
+#include "res://shaders/rock_texture.gdshaderinc"
 
 uniform sampler2D albedo_tex : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D normal_tex : filter_linear_mipmap_anisotropic, repeat_disable;
@@ -13,6 +14,12 @@ uniform sampler2D normal_tex : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform float fade = 1.0;
 #endif
 
+varying vec3 wpos;
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
 void fragment() {
 #ifdef FADE
 	float spot = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
@@ -20,8 +27,8 @@ void fragment() {
 		discard;
 	}
 #endif
-	ALBEDO = texture(albedo_tex, UV).rgb;
 	vec3 n = texture(normal_tex, UV).rgb * 2.0 - 1.0;
+	ALBEDO = rock_surface(texture(albedo_tex, UV).rgb, wpos, n);
 	vec3 nv = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	// Scans do not always agree which side of a wall is "inside"; light the side you see,
 	// as the older vertex-coloured models do (Godot flips their normals the same way).

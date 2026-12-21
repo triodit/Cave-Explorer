@@ -12,6 +12,7 @@ const FILL := Color(0.84, 0.84, 0.84)
 const CUT := Color(0.76, 0.25, 0.05)
 const PIN := Color(0.11, 0.31, 0.85)
 const YOU := Color(0.85, 0.15, 0.1)
+const MARK := Color(0.05, 0.55, 0.2)
 const HEIGHTS_WAIT := 0.12     ## seconds after the last slider move before the plan is redrawn
 
 enum Tool { MOVE, SECTION, SIDE }
@@ -291,6 +292,46 @@ func _fill_lists() -> void:
 			pin_changed.emit()
 			_fill_lists()
 			_changed())
+	var mr := _row(_pin_list)
+	var ml := _label(mr, "Marks: %d (B leaves one where you are)" % notes.marks.size() if not notes.marks.is_empty() else "No marks yet. While flying, press B to leave one.", 14)
+	ml.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ml.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if not notes.marks.is_empty():
+		_button(mr, "Clear marks", func():
+			notes.marks.clear()
+			notes.save()
+			pin_changed.emit()
+			_fill_lists()
+			_changed())
+
+
+## B while flying: leave a numbered mark. Returns its number.
+func add_mark(pos: Vector3) -> int:
+	var n := 1
+	for m in notes.marks:
+		n = maxi(n, int(m["n"]) + 1)
+	notes.marks.append({"n": n, "pos": pos})
+	notes.save()
+	_fill_lists()
+	_changed()
+	pin_changed.emit()
+	return n
+
+
+## Shift+B: take away the nearest mark within reach. Returns its number, or 0.
+func remove_mark(pos: Vector3, reach: float) -> int:
+	var best = null
+	for m in notes.marks:
+		if m["pos"].distance_to(pos) < reach and (best == null or m["pos"].distance_to(pos) < best["pos"].distance_to(pos)):
+			best = m
+	if best == null:
+		return 0
+	notes.marks.erase(best)
+	notes.save()
+	_fill_lists()
+	_changed()
+	pin_changed.emit()
+	return best["n"]
 
 
 # ---------------------------------------------------------------- cuts and pins
@@ -738,6 +779,10 @@ func _draw_over() -> void:
 		if _pin_shown(p):
 			_over.draw_circle(_screen(p["pos"]), 5, PIN)
 			_tag(_over, _screen(p["pos"]) + Vector2(9, 6), p["text"], PIN, 15)
+	for m in notes.marks:
+		var s := _screen(m["pos"])
+		_over.draw_colored_polygon(PackedVector2Array([s + Vector2(0, -6), s + Vector2(6, 0), s + Vector2(0, 6), s + Vector2(-6, 0)]), MARK)
+		_tag(_over, s + Vector2(8, 5), str(m["n"]), MARK, 13)
 	var p := _screen(camera.global_position)
 	var f := -camera.global_transform.basis.z
 	var d := Vector2(f.x, f.z).normalized()

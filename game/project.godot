@@ -28,6 +28,22 @@ window/size/viewport_height=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
+[shader_globals]
+
+; Generic rock texture for scans with no colour (scripts/rock_texture.gd sets these).
+rock_mix={
+"type": "float",
+"value": 0.0
+}
+rock_tex={
+"type": "sampler2D",
+"value": ""
+}
+rock_cracks={
+"type": "sampler2D",
+"value": ""
+}
+
 [rendering]
 textures/vram_compression/compress_with_gpu=false
 

@@ -48,6 +48,8 @@ var _can_compress := true        ## exported games cannot block-compress at run 
 var _base_sent := false
 var _settled_sent := false
 var used_bytes := 0
+const CHROMA_SAMPLES := 8
+var chroma_samples := PackedFloat32Array()   ## how colourful the first tiles' colour maps are (0 = grey)
 var stats := {"loads": 0, "load_ms": 0.0, "hole_s": 0.0, "coarse_s": 0.0, "update_ms_max": 0.0}
 var last_steps := [0.0, 0.0, 0.0, 0.0]   ## ms this frame: choose levels, hand over tiles, start jobs, free (for --test-fly)
 var _grid := {}                  ## Vector3i cell -> Array of tile indices
@@ -410,6 +412,11 @@ func _load_job(ti: int, li: int, l: Dictionary) -> void:
 		if _can_compress:
 			img.compress(Image.COMPRESS_S3TC)
 		imgs.append(img)
+	if chroma_samples.size() < CHROMA_SAMPLES:      # does this scan have colour? (rock_texture.gd)
+		var c := RockTexture.chroma(imgs[0])
+		_done_lock.lock()
+		chroma_samples.append(c)
+		_done_lock.unlock()
 	var result := {"ti": ti, "li": li, "vdata": pimg.get_data(), "adata": uimg.get_data(), "idata": idx,
 			"n": n, "icount": int(l["tris"]) * 3, "col": imgs[0], "nrm": imgs[1],
 			"ms": (Time.get_ticks_usec() - t0) / 1000.0}

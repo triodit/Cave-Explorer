@@ -17,6 +17,8 @@ extends Node
 ##                                and print frame times, memory and tile loads, then quit
 ##   --test-map=ID:FOLDER [--rounds=N]   make an in-app map (plan, 3 x N cuts, pin, side view), save it
 ##                                and pictures, print times and how smooth the game stayed, then quit
+##   --test-minimap=ID:FOLDER     minimap and marks (B, Shift+B, N, M) with real key presses; saves pictures
+##   --rock=auto|on|off           rock texture for this run only (the pause menu setting is not changed)
 ##   --play=ID                    open cave ID straight away and play it (no menu)
 ##   --test-run=ID:FOLDER         open cave ID, try both flight modes and both lighting modes,
 ##                                save screenshots and print frame rates, then quit
@@ -72,6 +74,16 @@ func _ready() -> void:
 					_test_map(cave, spec6.substr(id6.length() + 1))
 					return
 			push_error("No cave with id %s" % id6)
+			get_tree().quit(1)
+			return
+		if arg.begins_with("--test-minimap="):
+			var spec7 := arg.trim_prefix("--test-minimap=")
+			var id7 := spec7.get_slice(":", 0)
+			for cave in CaveLibrary.find_caves():
+				if cave.get("id", "") == id7:
+					_test_minimap(cave, spec7.substr(id7.length() + 1))
+					return
+			push_error("No cave with id %s" % id7)
 			get_tree().quit(1)
 			return
 		if arg.begins_with("--play="):
@@ -446,6 +458,78 @@ func _test_auto_map(view, m, folder: String) -> void:
 	await _wait(0.2)
 	_check("cuts you deleted stay deleted", m.notes.cuts.is_empty() and m._placer == null)
 	view.toggle_map()
+
+
+## Minimap and marks, with real key presses: fly a little, leave marks, take one away, change size.
+## Saves pictures to folder. Leaves no marks behind.
+func _test_minimap(cave: Dictionary, folder: String) -> void:
+	cave = cave.duplicate()
+	cave["id"] = cave["id"] + "-minitest"
+	DirAccess.remove_absolute(MapNotes.path_for(cave))
+	DirAccess.make_dir_recursive_absolute(folder)
+	var t0 := Time.get_ticks_msec()
+	var view := _open_cave(cave)
+	await view.loaded
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var mm = view.minimap
+	_check("the minimap is there when the cave opens", mm != null and mm.visible)
+	while mm._all.is_empty() or mm._level.is_empty():
+		await get_tree().process_frame
+	print("minimap drawn %.1f s after opening (whole cave %d outlines, your level %d)" % [
+		(Time.get_ticks_msec() - t0) / 1000.0, mm._all["lines"].size(), mm._level["lines"].size()])
+	await _wait(0.5)
+	print("flying with the minimap: %.0f fps" % await _measure_fps(2.0))
+	await _save(folder.path_join(cave["id"] + "_minimap.png"))
+	var cam: Camera3D = view.camera
+	await _key(KEY_B)
+	var start := cam.global_position
+	cam.global_position += -cam.global_transform.basis.z * 6.0
+	await _wait(0.2)
+	await _key(KEY_B)
+	cam.rotation.y += deg_to_rad(70)
+	cam.global_position += -cam.global_transform.basis.z * 5.0
+	await _wait(0.3)
+	await _key(KEY_B)
+	_check("B leaves marks 1, 2, 3", view.map.notes.marks.map(func(m): return m["n"]) == [1, 2, 3])
+	await _wait(0.5)
+	await _save(folder.path_join(cave["id"] + "_marks.png"))
+	cam.global_position = start + Vector3(0.5, 0, 0)
+	await _wait(0.1)
+	await _key_shift(KEY_B)
+	_check("Shift+B takes away the nearest mark (1)", view.map.notes.marks.map(func(m): return m["n"]) == [2, 3])
+	await _key(KEY_B)
+	_check("the next mark gets a new number (4)", view.map.notes.marks[-1]["n"] == 4)
+	await _key(KEY_N)
+	_check("N makes it bigger", mm.visible and mm.size_index == 1)
+	await _wait(0.3)
+	await _save(folder.path_join(cave["id"] + "_minimap_big.png"))
+	await _key(KEY_N)
+	_check("N again hides it", not mm.visible)
+	await _key(KEY_N)
+	_check("and N shows it again", mm.visible and mm.size_index == 0)
+	await _key(KEY_M)
+	_check("the big map hides the minimap", not mm.visible and view.map.visible)
+	await _wait(0.5)
+	await _save(folder.path_join(cave["id"] + "_map_marks.png"))
+	await _key(KEY_M)
+	_check("closing the map shows it again", mm.visible)
+	var again := MapNotes.new()
+	again.open(cave)
+	_check("marks are saved with the map notes", again.marks.size() == 3)
+	DirAccess.remove_absolute(MapNotes.path_for(cave))
+	get_tree().quit(0)
+
+
+func _key_shift(code: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.shift_pressed = true
+		e.pressed = down
+		Input.parse_input_event(e)
+		await get_tree().process_frame
+	await get_tree().process_frame
 
 
 ## The same things again with real key presses and mouse drags.

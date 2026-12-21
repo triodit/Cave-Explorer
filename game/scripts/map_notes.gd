@@ -1,6 +1,6 @@
 class_name MapNotes
 extends RefCounted
-## What the user added to a cave's map: cut lines, pins and page settings. Saved per cave in
+## What the user added to a cave's map: cut lines, pins, marks and page settings. Saved per cave in
 ## user://maps/<id>.json. For a password-protected cave the file is encrypted with the cave's key,
 ## because pins and cut positions describe the cave.
 
@@ -9,6 +9,7 @@ const FOLDER := "user://maps"
 var cuts: Array = []     ## {"name", "kind" ("section"/"side"), "a", "b", "inside" (Vector3 or null), "half",
                          ##  "auto": placed by the game and not changed since}
 var pins: Array = []     ## {"text", "pos"}
+var marks: Array = []    ## {"n", "pos"}: marks left while exploring (B key); not on the printed map
 var opts := {"feet": true, "paper": "Tabloid", "scale": 0, "made": false, "count": 0}     ## made: the automatic map was drawn once
 
 var _path := ""
@@ -35,6 +36,8 @@ func open(cave: Dictionary) -> void:
 				"inside": _v(c["inside"]) if c.get("inside") != null else null, "half": float(c.get("half", 5.0)), "auto": bool(c.get("auto", false))})
 	for p in j.get("pins", []):
 		pins.append({"text": str(p["text"]), "pos": _v(p["pos"])})
+	for m in j.get("marks", []):
+		marks.append({"n": int(m["n"]), "pos": _v(m["pos"])})
 	var o: Dictionary = j.get("opts", {})
 	opts["feet"] = bool(o.get("feet", true))
 	opts["paper"] = o["paper"] if MapSheet.PAPERS.has(o.get("paper", "")) else "Tabloid"
@@ -52,7 +55,8 @@ func save() -> void:
 	f.store_string(JSON.stringify({"version": 1, "opts": opts,
 		"cuts": cuts.map(func(c): return {"name": c["name"], "kind": c["kind"], "a": _l(c["a"]), "b": _l(c["b"]),
 				"inside": _l(c["inside"]) if c["inside"] != null else null, "half": c["half"], "auto": c["auto"]}),
-		"pins": pins.map(func(p): return {"text": p["text"], "pos": _l(p["pos"])})}, "  "))
+		"pins": pins.map(func(p): return {"text": p["text"], "pos": _l(p["pos"])}),
+		"marks": marks.map(func(m): return {"n": m["n"], "pos": _l(m["pos"])})}, "  "))
 
 
 ## The first letter not in use: A to Z, then A2, B2 ...

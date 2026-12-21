@@ -47,6 +47,7 @@
 - [ ] Store a good start point and direction per cave (some start facing a wall)
 - [ ] Allow real north per cave when the owner supplies it
 - [ ] Optional hole filling for scan gaps
-- [ ] Qesem has no colour; the Greek caves are grey from intensity
+- [x] Qesem has no colour; the Greek caves are grey from intensity: a made-up rock texture goes on grey scans by itself (pause menu: when grey / always / never)
+- [x] Minimap (N) and marks you leave while exploring (B)
 - [ ] Check triangle counts on a real GTX 1650-class card (now 3-4.6M per frame in lit mode, up to 5.7M with the flashlight)
 - [ ] Optional: browser version, collision mode, guided tours or points of interest

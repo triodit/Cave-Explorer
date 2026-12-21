@@ -3,6 +3,7 @@ extends Node3D
 ## and the pause menu.
 ##   F: switch flight mode   G: flashlight / lit   H: hide/show HUD   Esc: pause menu
 ##   M: map   X: cross-section where you are   P: pin what you look at
+##   N: minimap size / off   B: leave a mark   Shift+B: take the nearest mark away
 
 signal loaded
 signal back_to_menu
@@ -156,6 +157,7 @@ func _use_tiles() -> bool:
 
 
 func _on_tiles_ready() -> void:
+	_measure_colour()
 	set_lit(lit)
 	_status.visible = false
 	_hud.visible = true
@@ -163,8 +165,8 @@ func _on_tiles_ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_on_mode_changed(camera.mode)
 	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: switch flight mode", 6.0)
-	if FileAccess.file_exists(MapNotes.path_for(cave)):     # show the pins from last time
-		_need_map()
+	_need_map()                 # the minimap draws from the map; also shows pins and marks from last time
+	_make_minimap()
 	loaded.emit()
 
 
@@ -235,6 +237,8 @@ func _on_gltf_read() -> void:
 	add_child(model)
 	_apply_cave_material(model)
 	_apply_lod_ranges(model)
+	scan_chroma = RockTexture.chroma_of_model(model)
+	_apply_rock()
 	set_lit(lit)
 	_place_camera()
 	_status.visible = false
@@ -253,6 +257,42 @@ func _apply_cave_material(root: Node) -> void:
 	mat.shader = preload("res://shaders/cave_rock.gdshader")
 	for mi in root.find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).material_override = mat
+
+
+var scan_chroma := -1.0          ## how colourful the scan is (0 = grey), -1 until known
+
+
+func _measure_colour() -> void:
+	var s: PackedFloat32Array = streamer.chroma_samples.duplicate()
+	s.sort()
+	scan_chroma = s[s.size() / 2] if not s.is_empty() else -1.0
+	_apply_rock()
+
+
+## The generic rock texture: on for grey scans when the setting is auto (rock_texture.gd).
+func _apply_rock() -> void:
+	var m := RockTexture.mode()
+	var grey := scan_chroma >= 0.0 and scan_chroma < RockTexture.GREY_CHROMA
+	print("scan colour: %.3f (%s), rock texture %s" % [scan_chroma, "grey" if grey else "colour", m])
+	RockTexture.show(m == "on" or (m == "auto" and grey))
+	if _rock_button:
+		_rock_button.text = _rock_text()
+
+
+func _rock_text() -> String:
+	var m := RockTexture.mode()
+	var grey := scan_chroma >= 0.0 and scan_chroma < RockTexture.GREY_CHROMA
+	match m:
+		"on":
+			return "Rock texture: always"
+		"off":
+			return "Rock texture: never"
+	return "Rock texture: when grey (%s)" % ("on here" if grey else "off here")
+
+
+func _next_rock_mode() -> void:
+	RockTexture.set_mode(RockTexture.MODES[(RockTexture.MODES.find(RockTexture.mode()) + 1) % RockTexture.MODES.size()])
+	_apply_rock()
 
 
 ## Big caves come in chunks, each with 3 detail levels (nodes named c012_l0/_l1/_l2).
@@ -368,6 +408,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			cut_here()
 		KEY_P when map == null or not map.visible:
 			_ask_pin()
+		KEY_N when minimap != null:
+			_hud.flash(minimap.cycle(), 1.5)
+		KEY_B when map == null or not map.visible:
+			if event.shift_pressed:
+				remove_mark()
+			else:
+				leave_mark()
 		KEY_F3:
 			_toggle_perf()
 
@@ -380,6 +427,8 @@ func toggle_map() -> void:
 	if not _need_map():
 		return
 	map.visible = not map.visible
+	if minimap:
+		minimap.visible = not map.visible and minimap.size_index >= 0
 	map._first_map()
 	camera.set_process(not map.visible)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if map.visible else Input.MOUSE_MODE_CAPTURED
@@ -501,12 +550,72 @@ func _close_pin_box() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-## Pins float in the cave as labels.
+var minimap: Control = null
+
+
+func _make_minimap() -> void:
+	if map == null:
+		return
+	minimap = Control.new()
+	minimap.set_script(preload("res://scripts/minimap.gd"))
+	minimap.camera = camera
+	minimap.map = map
+	_hud.add_child(minimap)       # H hides it with the rest
+
+
+## B: leave a numbered mark where you are, like a reflector or a bit of flagging tape.
+func leave_mark() -> void:
+	if not _need_map():
+		return
+	var n: int = map.add_mark(camera.global_position - camera.global_transform.basis.y * 0.3)
+	_hud.flash("Mark %d left here (Shift+B takes the nearest one away)" % n, 2.0)
+
+
+## Shift+B: take away the nearest mark, if one is close.
+func remove_mark() -> void:
+	if not _need_map():
+		return
+	var n: int = map.remove_mark(camera.global_position, 6.0)
+	_hud.flash("Mark %d taken away" % n if n > 0 else "No mark within 6 m", 1.5)
+
+
+const MARK_COLOUR := Color(0.3, 1.0, 0.45)
+
+
+## Pins float in the cave as labels; marks glow, with their number above.
 func _show_pins() -> void:
 	if _pin_marks:
 		_pin_marks.queue_free()
 	_pin_marks = Node3D.new()
 	add_child(_pin_marks)
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.albedo_color = MARK_COLOUR
+	var gem := SphereMesh.new()
+	gem.radius = 0.09
+	gem.height = 0.26
+	gem.radial_segments = 4
+	gem.rings = 1
+	gem.material = glow
+	for m in map.notes.marks:
+		var g := MeshInstance3D.new()
+		g.mesh = gem
+		g.position = m["pos"]
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_pin_marks.add_child(g)
+		var l := Label3D.new()
+		l.text = str(m["n"])
+		l.position = m["pos"] + Vector3(0, 0.22, 0)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		l.fixed_size = true
+		l.no_depth_test = true       # seen through rock, so you can find your way back to it
+		l.pixel_size = 0.0009
+		l.font_size = 36
+		l.outline_size = 12
+		l.modulate = MARK_COLOUR
+		l.visibility_range_end = 60.0
+		_pin_marks.add_child(l)
 	for p in map.notes.pins:
 		var l := Label3D.new()
 		l.text = p["text"] + "\n\u25bc"
@@ -554,7 +663,19 @@ func _make_pause_menu() -> Control:
 		b.add_theme_font_size_override("font_size", 30)
 		b.pressed.connect(item[1])
 		box.add_child(b)
+	# a setting, between Resume and the rest
+	_rock_button = Button.new()
+	_rock_button.text = _rock_text()
+	_rock_button.tooltip_text = "Scans without colour are plain grey. This lays a made-up rock surface over them."
+	_rock_button.custom_minimum_size = Vector2(380, 54)
+	_rock_button.add_theme_font_size_override("font_size", 22)
+	_rock_button.pressed.connect(_next_rock_mode)
+	box.add_child(_rock_button)
+	box.move_child(_rock_button, 2)
 	return shade
+
+
+var _rock_button: Button = null
 
 
 func _make_label(text: String, size: int) -> Label:
