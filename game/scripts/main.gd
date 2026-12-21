@@ -479,14 +479,26 @@ func _test_minimap(cave: Dictionary, folder: String) -> void:
 	var was: int = view.camera.mode
 	await _key(KEY_G)
 	_check("G switches flight mode, not the light", view.camera.mode != was and not view.lit)
-	_check("Starfighter shows the level gauge", view._hud.shows_horizon())
-	await _wait(0.1)
-	await _save(folder.path_join(cave["id"] + "_starfighter.png"))
+	var cfg: ConfigFile
 	await _key(KEY_G)
-	_check("upright flying does not", not view._hud.shows_horizon())
+	_check("the level gauge shows in both flight modes", view._hud.shows_horizon() == view._hud.level)
+	var lv: bool = view._hud.level
+	await _key(KEY_L)
+	cfg = ConfigFile.new()
+	cfg.load("user://settings.cfg")
+	_check("L switches the level gauge and remembers it", view._hud.shows_horizon() != lv and cfg.get_value("view", "level_gauge") == not lv)
+	await _wait(0.1)
+	await _save(folder.path_join(cave["id"] + "_level.png"))
+	await _key(KEY_ESCAPE)
+	var lb: Vector2 = view._level_button.global_position + view._level_button.size / 2
+	await _drag_mouse(lb, lb)
+	await _wait(0.1)
+	_check("the pause menu button switches it back", view._hud.level == lv and view._level_button.text == ("Level gauge: on" if lv else "Level gauge: off"))
+	await _save(folder.path_join(cave["id"] + "_pause_level.png"))
+	await _key(KEY_ESCAPE)
 	var had: bool = view._hud.compass
 	await _key(KEY_K)
-	var cfg := ConfigFile.new()
+	cfg = ConfigFile.new()
 	cfg.load("user://settings.cfg")
 	_check("K switches the compass and remembers it", view._hud.compass != had and cfg.get_value("view", "compass") == not had)
 	await _wait(0.1)

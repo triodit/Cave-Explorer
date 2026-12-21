@@ -1,5 +1,5 @@
 extends Control
-## On-screen instruments: compass band (top; K switches it), artificial horizon (bottom centre, only in Starfighter),
+## On-screen instruments: compass band (top; K switches it), level gauge with pitch and roll (bottom centre; L switches it),
 ## flight-mode label (only when it is not the usual one), a short key tip, and a big message that flashes briefly.
 ## H hides/shows all of it (handled in cave_view.gd).
 
@@ -15,11 +15,11 @@ const INK := Color(1, 1, 1, 0.92)
 const MARK := Color(1.0, 0.80, 0.25)
 const PANEL := Color(0, 0, 0, 0.45)
 
-const FlyCamera := preload("res://scripts/fly_camera.gd")
 const SETTINGS := "user://settings.cfg"
 
 var camera: Camera3D
-var compass := true              # the player's choice, remembered between runs
+var compass := true              # the player's choices, remembered between runs
+var level := true
 
 var _font: Font
 var _mode_label: Label
@@ -53,19 +53,28 @@ func _ready() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(SETTINGS)
 	compass = bool(cfg.get_value("view", "compass", true))
+	level = bool(cfg.get_value("view", "level_gauge", true))
 
 
 func set_compass(on: bool) -> void:
 	compass = on
+	_remember("compass", on)
+
+
+func set_level(on: bool) -> void:
+	level = on
+	_remember("level_gauge", on)
+
+
+func shows_horizon() -> bool:
+	return camera != null and level
+
+
+func _remember(key: String, on: bool) -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(SETTINGS)
-	cfg.set_value("view", "compass", on)
+	cfg.set_value("view", key, on)
 	cfg.save(SETTINGS)
-
-
-## Upright flying never rolls, so the level gauge is only useful in Starfighter.
-func shows_horizon() -> bool:
-	return camera != null and camera.mode == FlyCamera.Mode.STARFIGHTER
 
 
 func update_tip() -> void:
