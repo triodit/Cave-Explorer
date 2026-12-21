@@ -3,7 +3,7 @@ extends Node3D
 ## and the pause menu.
 ##   F: flashlight / lit   G: switch flight mode   H: hide/show HUD   Esc: pause menu
 ##   M: map   X: cross-section where you are   P: pin what you look at
-##   F1: the list of all keys
+##   K: compass on / off   F1: the list of all keys
 ##   N: minimap size / off   Shift+N: clear the trail   B: leave a mark   Shift+B: take the nearest mark away
 
 signal loaded
@@ -23,7 +23,7 @@ const CONTROLS := [
 	["Shift", "Faster"], ["Mouse wheel", "Flying speed"], ["G", "Upright / Starfighter flying"], ["Q / E", "Roll (Starfighter)"],
 	["F", "Flashlight / whole cave lit"], ["M", "Map"], ["N", "Minimap: size, off"], ["Shift + N", "Clear the trail"],
 	["B", "Leave a mark"], ["Shift + B", "Take the nearest mark away"], ["P", "Pin with a note"], ["X", "Cross-section here"],
-	["H", "Hide the display"], ["F3", "Frame rate and memory"], ["F1", "This list"], ["Esc", "Menu"],
+	["K", "Compass on / off"], ["H", "Hide the display"], ["F3", "Frame rate and memory"], ["F1", "This list"], ["Esc", "Menu"],
 ]
 
 var cave: Dictionary
@@ -415,6 +415,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_F:
 			set_lit(not lit)
 			_hud.flash("LIT: whole cave lit" if lit else "FLASHLIGHT", 1.5)
+		KEY_K when map == null or not map.visible:
+			_toggle_compass()
+			_hud.flash("Compass on" if _hud.compass else "Compass off", 1.5)
 		KEY_H:
 			_hud.visible = not _hud.visible
 			_credit.visible = _hud.visible
@@ -711,10 +714,28 @@ func _make_pause_menu() -> Control:
 	_rock_button.pressed.connect(_next_rock_mode)
 	box.add_child(_rock_button)
 	box.move_child(_rock_button, 4)
+	_compass_button = Button.new()
+	_compass_button.text = _compass_text()
+	_compass_button.custom_minimum_size = Vector2(380, 54)
+	_compass_button.add_theme_font_size_override("font_size", 22)
+	_compass_button.pressed.connect(_toggle_compass)
+	box.add_child(_compass_button)
+	box.move_child(_compass_button, 5)
 	return shade
 
 
 var _rock_button: Button = null
+var _compass_button: Button = null
+
+
+func _compass_text() -> String:
+	return "Compass: on" if _hud.compass else "Compass: off"
+
+
+## K, or the button in the pause menu.
+func _toggle_compass() -> void:
+	_hud.set_compass(not _hud.compass)
+	_compass_button.text = _compass_text()
 
 
 ## The cave, which scan of it, and whose data it is. The full credit and licence are in the F1 list.

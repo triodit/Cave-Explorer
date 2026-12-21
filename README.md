@@ -45,7 +45,7 @@ This is a beta. Expect rough edges, and please tell us what you find (see "Get i
 - **Make a map** (M key): the game draws a first map for you, with cross-sections and a side view. Move,
   flip or delete what you don't like, pick levels, add your own cuts, and save it all to scale on one page as SVG, PDF and DXF. Finish it in Inkscape or CAD:
   every part is on its own layer. Your cuts and pins are remembered per cave.
-- **Compass and horizon** on screen so you always know which way is up and north.
+- **Compass** on screen so you always know which way is north (K switches it off), and a level gauge in Starfighter mode.
 - **Open `.cave` files** that someone shared with you: use the **Open cave file...** button, drag
   the file onto the window, or drop it in `Documents\Cave Explorer\caves`.
 - **Play offline**: once a cave is on your PC it needs no internet. Caves opened from files
@@ -111,9 +111,10 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
 | N | Minimap: bigger, hidden, back to small |
 | Shift + N | Clear the minimap's trail of where you've been (also in the pause menu) |
 | B | Leave a numbered mark where you are (Shift+B takes the nearest one away) |
+| K | Compass on / off (also in the pause menu) |
 | H | Hide the on-screen display |
 | F1 | List of all controls, and the scan's full credit |
-| Esc | Pause menu (rock texture setting, back to the cave list, quit) |
+| Esc | Pause menu (rock texture and compass settings, back to the cave list, quit) |
 
 ## Licence
 
