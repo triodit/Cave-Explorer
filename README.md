@@ -8,7 +8,7 @@
 
 ## Download the beta
 
-**[Cave Explorer v0.4.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.4.0-beta)** (37 MB)
+**[Cave Explorer v0.5.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.5.0-beta)** (37 MB)
 
 Unzip it anywhere and run `CaveExplorer.exe`. The game itself is small: you download only
 the caves you want, from inside the game.
@@ -17,6 +17,9 @@ the caves you want, from inside the game.
 - A basic dedicated graphics card (integrated graphics may struggle with the big caves).
   Making maps needs a card with Vulkan.
 - Cave downloads range from 1 MB to about 815 MB (all 7 beta caves together: 1.2 GB)
+
+New in 0.5: K switches the compass on and off, and the level gauge only shows in Starfighter mode. There is also
+a separate, optional tool that cleans noise out of cave scans: see [Clean up a noisy scan](#clean-up-a-noisy-scan).
 
 New in 0.4: a minimap that shows where you've been, numbered marks you can leave (B), a rock texture for
 scans without colour, and less text on screen (F1 lists all controls). Caves now open with the flashlight on,
@@ -68,6 +71,21 @@ A password keeps casual viewers out; it is not a vault. Anyone who has the passw
 effort, copy the cave.
 
 **Get in touch:** email [triodit@yahoo.com](mailto:triodit@yahoo.com) or open an [issue](https://github.com/triodit/Cave-Explorer/issues).
+
+## Clean up a noisy scan
+
+**cave-denoise** is a small, separate Windows tool for people who scan caves. You don't need it to play the game.
+Give it a `.laz` or `.las` scan and the path the scanner walked (its trajectory), and it removes stray long shots,
+the hillside and trees outside the entrance, and clumps of points floating in the air. The points it keeps are
+not changed or thinned, so you can carry on in CloudCompare or any other program. It copes with scans bigger than
+your computer's memory.
+
+- **Get it:** download `cave-denoise-v1.0-win64.zip` (49 MB) from the
+  [release page](https://github.com/triodit/Cave-Explorer/releases/tag/v0.5.0-beta), unzip it, and drag your scan and
+  trajectory onto `Drop scan here.bat`. Nothing to install. The step-by-step guide is in the zip, and
+  [here](tools/cave-denoise/README.md).
+- **Good to know:** it needs the trajectory to do its best work. It has been tested on one cave so far, so always check
+  what it removed (it saves those points in a separate file). It does not remove noise that touches the walls or floor.
 
 ## Make your own cave levels
 
@@ -129,6 +147,7 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
   3 detail levels, colour, thumbnail. `package_cave.py` makes `.cave` files (optionally
   password protected) and `make_catalog.py` writes the cave list the game downloads.
   See [pipeline/README.md](pipeline/README.md).
+- `tools/cave-denoise/`: the scan cleaning tool (Python with laspy, NumPy and SciPy). `build.ps1` makes the Windows zip.
 - `game/`: Godot 4.8 project (Mobile renderer, Vulkan). Open `game/project.godot` in Godot 4.8.
   The public cave list is `catalog/catalog-v2.json` (streamed tile packs, release `caves-v2`;
   `catalog/catalog.json` stays for v0.1); more lists can be added in the
