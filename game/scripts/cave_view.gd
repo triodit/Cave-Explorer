@@ -3,7 +3,7 @@ extends Node3D
 ## and the pause menu.
 ##   F: flashlight / lit   G: switch flight mode   H: hide/show HUD   Esc: pause menu
 ##   M: map   X: cross-section where you are   P: pin what you look at
-##   N: minimap size / off   B: leave a mark   Shift+B: take the nearest mark away
+##   N: minimap size / off   Shift+N: clear the trail   B: leave a mark   Shift+B: take the nearest mark away
 
 signal loaded
 signal back_to_menu
@@ -409,7 +409,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_P when map == null or not map.visible:
 			_ask_pin()
 		KEY_N when minimap != null:
-			_hud.flash(minimap.cycle(), 1.5)
+			if event.shift_pressed:
+				clear_trail()
+			else:
+				_hud.flash(minimap.cycle(), 1.5)
 		KEY_B when map == null or not map.visible:
 			if event.shift_pressed:
 				remove_mark()
@@ -563,6 +566,13 @@ func _make_minimap() -> void:
 	_hud.add_child(minimap)       # H hides it with the rest
 
 
+## Shift+N, or the button in the pause menu. Marks and pins stay.
+func clear_trail() -> void:
+	if minimap:
+		minimap.clear_trail()
+		_hud.flash("Trail cleared", 1.5)
+
+
 ## B: leave a numbered mark where you are, like a reflector or a bit of flagging tape.
 func leave_mark() -> void:
 	if not _need_map():
@@ -655,6 +665,9 @@ func _make_pause_menu() -> Control:
 	box.grow_vertical = Control.GROW_DIRECTION_BOTH
 	box.add_child(_make_label("Paused", 48))
 	for item in [["Resume", func(): _set_paused(false)],
+			["Clear trail", func():
+				_set_paused(false)
+				clear_trail()],
 			["Back to cave list", func(): back_to_menu.emit()],
 			["Quit", func(): get_tree().quit()]]:
 		var b := Button.new()
@@ -663,7 +676,7 @@ func _make_pause_menu() -> Control:
 		b.add_theme_font_size_override("font_size", 30)
 		b.pressed.connect(item[1])
 		box.add_child(b)
-	# a setting, between Resume and the rest
+	# a setting, before the ways out
 	_rock_button = Button.new()
 	_rock_button.text = _rock_text()
 	_rock_button.tooltip_text = "Scans without colour are plain grey. This lays a made-up rock surface over them."
@@ -671,7 +684,7 @@ func _make_pause_menu() -> Control:
 	_rock_button.add_theme_font_size_override("font_size", 22)
 	_rock_button.pressed.connect(_next_rock_mode)
 	box.add_child(_rock_button)
-	box.move_child(_rock_button, 2)
+	box.move_child(_rock_button, 3)
 	return shade
 
 

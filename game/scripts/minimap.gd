@@ -66,6 +66,12 @@ func cycle() -> String:
 	return "Minimap off (N to show)" if size_index < 0 else "Minimap: %d m across" % SIZES[size_index][1]
 
 
+## Shift+N or the pause menu: forget the way you came. It starts again from where you are.
+func clear_trail() -> void:
+	trail.clear()
+	_over.queue_redraw()
+
+
 func _place() -> void:
 	visible = size_index >= 0
 	if not visible:

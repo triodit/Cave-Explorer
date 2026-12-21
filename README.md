@@ -105,6 +105,7 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
 | X | Add a cross-section where you are, square to where you look |
 | P | Pin what you look at (pit, water, or your own note) |
 | N | Minimap: bigger, hidden, back to small |
+| Shift + N | Clear the minimap's trail of where you've been (also in the pause menu) |
 | B | Leave a numbered mark where you are (Shift+B takes the nearest one away) |
 | H | Hide the on-screen display |
 | Esc | Pause menu (rock texture setting, back to the cave list, quit) |
