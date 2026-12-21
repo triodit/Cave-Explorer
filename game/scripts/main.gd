@@ -180,6 +180,7 @@ func _test_run(view: Node, folder: String, id: String) -> void:
 	var cam: Camera3D = view.camera
 	var start := cam.global_transform
 
+	view.set_lit(true)
 	await _wait(1.5)
 	print("upright, lit: %.0f fps" % await _measure_fps(3.0))
 	await _save(folder.path_join("%s_upright_lit.png" % id))
@@ -247,8 +248,7 @@ func _single_shot(cave: Dictionary, file: String) -> void:
 	print("load time: %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
 	view.hide_overlay()
 	view.camera.set_process(false)     # mouse movements must not turn the picture
-	if flashlight:
-		view.set_lit(false)
+	view.set_lit(not flashlight)
 	if view.streamer:
 		var ts := Time.get_ticks_msec()
 		await _wait(0.2)
@@ -472,6 +472,10 @@ func _test_minimap(cave: Dictionary, folder: String) -> void:
 	await view.loaded
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var mm = view.minimap
+	_check("the cave opens in flashlight mode", not view.lit and view._lamp.visible and not view._sun.visible)
+	await _key(KEY_G)
+	_check("G lights the whole cave", view.lit and not view._lamp.visible)
+	await _key(KEY_G)
 	_check("the minimap is there when the cave opens", mm != null and mm.visible)
 	while mm._all.is_empty() or mm._level.is_empty():
 		await get_tree().process_frame

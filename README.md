@@ -36,8 +36,8 @@ This is a beta. Expect rough edges, and please tell us what you find (see "Get i
   - **Upright**: you stay level, like walking with a jetpack.
   - **Starfighter**: full freedom, roll with Q and E.
 - **Lit or Flashlight** (G key):
-  - **Lit**: the whole cave is evenly lit in its real scan colours.
-  - **Flashlight**: dark cave and your headlamp.
+  - **Lit**: the whole cave is evenly lit in its real scan colours. Press G to switch to it.
+  - **Flashlight**: dark cave and your headlamp. Caves open this way.
 - **Make a map** (M key): the game draws a first map for you, with cross-sections and a side view. Move,
   flip or delete what you don't like, pick levels, add your own cuts, and save it all to scale on one page as SVG, PDF and DXF. Finish it in Inkscape or CAD:
   every part is on its own layer. Your cuts and pins are remembered per cave.
@@ -100,7 +100,7 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
 | Mouse wheel | Change speed |
 | Q / E | Roll (Starfighter mode) |
 | F | Switch flight mode (Upright / Starfighter) |
-| G | Switch lighting (Lit / Flashlight) |
+| G | Switch lighting (Flashlight / Lit) |
 | M | Map: plan, cross-sections, side views, save a map sheet |
 | X | Add a cross-section where you are, square to where you look |
 | P | Pin what you look at (pit, water, or your own note) |

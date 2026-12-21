@@ -20,7 +20,7 @@ const MODE_HELP := {
 var cave: Dictionary
 var camera: Camera3D
 var streamer = null    # the tile streamer, when the cave uses the streamed tile format
-var lit := true      # true = whole cave lit (default), false = flashlight only
+var lit := false     # false = flashlight only (default), true = whole cave lit
 
 var _lamp: SpotLight3D
 var _sun: DirectionalLight3D
@@ -197,8 +197,8 @@ func _look_curve() -> GradientTexture1D:
 
 
 ## G switches between the two lighting modes.
-##   Lit: the whole cave evenly lit in its scan colours (default).
-##   Flashlight: dark cave, only your headlamp and a faint glow.
+##   Lit: the whole cave evenly lit in its scan colours.
+##   Flashlight: dark cave, only your headlamp and a faint glow (default).
 func set_lit(on: bool) -> void:
 	lit = on
 	_lamp.visible = not on
