@@ -3,6 +3,7 @@ extends Node3D
 ## and the pause menu.
 ##   F: flashlight / lit   G: switch flight mode   H: hide/show HUD   Esc: pause menu
 ##   M: map   X: cross-section where you are   P: pin what you look at
+##   F1: the list of all keys
 ##   N: minimap size / off   Shift+N: clear the trail   B: leave a mark   Shift+B: take the nearest mark away
 
 signal loaded
@@ -13,9 +14,17 @@ const HudScript := preload("res://scripts/hud.gd")
 const TileStreamerScript := preload("res://scripts/tile_streamer.gd")
 
 const MODE_HELP := {
-	FlyCamera.Mode.UPRIGHT: "UPRIGHT\nMouse: look   W A S D: move   Space: up   C / Ctrl: down\nShift: faster   Wheel: speed",
-	FlyCamera.Mode.STARFIGHTER: "STARFIGHTER\nMouse: pitch / yaw   Q / E: roll   W A S D: move   Space: up   C / Ctrl: down\nShift: faster   Wheel: speed",
+	FlyCamera.Mode.UPRIGHT: "Upright flying",
+	FlyCamera.Mode.STARFIGHTER: "Starfighter flying   Q / E: roll",
 }
+const WELCOME := "Mouse: look   W A S D: fly"
+const CONTROLS := [
+	["Mouse", "Look around"], ["W A S D", "Fly"], ["Space", "Up"], ["C or Ctrl", "Down"],
+	["Shift", "Faster"], ["Mouse wheel", "Flying speed"], ["G", "Upright / Starfighter flying"], ["Q / E", "Roll (Starfighter)"],
+	["F", "Flashlight / whole cave lit"], ["M", "Map"], ["N", "Minimap: size, off"], ["Shift + N", "Clear the trail"],
+	["B", "Leave a mark"], ["Shift + B", "Take the nearest mark away"], ["P", "Pin with a note"], ["X", "Cross-section here"],
+	["H", "Hide the display"], ["F3", "Frame rate and memory"], ["F1", "This list"], ["Esc", "Menu"],
+]
 
 var cave: Dictionary
 var camera: Camera3D
@@ -98,12 +107,12 @@ func _ready() -> void:
 	_hud.visible = false
 	ui.add_child(_hud)
 
-	_credit = _make_label("%s  ·  scan: %s  ·  %s" % [cave.get("name", ""), cave.get("credit", ""), cave.get("license", "")], 18)
+	_credit = _make_label(_first_line(), 18)
 	ui.add_child(_credit)
 	_credit.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	_credit.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_credit.offset_left = 16
-	_credit.offset_bottom = -38        # above the key tips, which can reach all the way across
+	_credit.offset_bottom = -38        # the line above the key tips
 	_credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_credit.modulate.a = 0.75
 
@@ -117,6 +126,8 @@ func _ready() -> void:
 	_pause.visible = false
 	ui.add_child(_pause)
 	_pause.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_help = _make_help()
+	ui.add_child(_help)
 
 	# Streamed tile format (long caves): tiles load while you fly, near ones in more detail.
 	if _use_tiles():
@@ -158,15 +169,20 @@ func _use_tiles() -> bool:
 
 func _on_tiles_ready() -> void:
 	_measure_colour()
+	_start()
+
+
+## The cave is there: hand over the controls.
+func _start() -> void:
 	set_lit(lit)
 	_status.visible = false
 	_hud.visible = true
 	_loaded = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_on_mode_changed(camera.mode)
-	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: flashlight / lit   G: switch flight mode", 6.0)
-	_need_map()                 # the minimap draws from the map; also shows pins and marks from last time
-	_make_minimap()
+	_hud.flash(WELCOME, 4.0)
+	if _need_map(true):         # the minimap draws from the map; also shows pins and marks from last time
+		_make_minimap()
 	loaded.emit()
 
 
@@ -216,6 +232,7 @@ func _read_gltf(path: String) -> Array:
 	if cave.has("_model_bytes"):
 		# Password-protected cave: the model was decrypted in memory and never touches the disk.
 		err = doc.append_from_buffer(cave["_model_bytes"], "", state)
+		_model_mem = cave["_model_bytes"]       # the map reads its triangles from here
 		cave.erase("_model_bytes")
 	else:
 		err = doc.append_from_file(path, state)
@@ -239,15 +256,8 @@ func _on_gltf_read() -> void:
 	_apply_lod_ranges(model)
 	scan_chroma = RockTexture.chroma_of_model(model)
 	_apply_rock()
-	set_lit(lit)
 	_place_camera()
-	_status.visible = false
-	_hud.visible = true
-	_loaded = true
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	_on_mode_changed(camera.mode)
-	_hud.flash(MODE_HELP[camera.mode] + "\n\nF: flashlight / lit   G: switch flight mode", 6.0)
-	loaded.emit()
+	_start()
 
 
 ## Use one simple material everywhere: colour from the scan, rough rock,
@@ -367,10 +377,10 @@ func _place_camera() -> void:
 
 
 func _on_mode_changed(mode: int) -> void:
-	var names := {FlyCamera.Mode.UPRIGHT: "UPRIGHT", FlyCamera.Mode.STARFIGHTER: "STARFIGHTER"}
+	var names := {FlyCamera.Mode.UPRIGHT: "", FlyCamera.Mode.STARFIGHTER: "STARFIGHTER"}
 	_hud.set_mode_text(names[mode])
 	if _loaded:
-		_hud.flash(MODE_HELP[mode], 3.0)
+		_hud.flash(MODE_HELP[mode], 2.0)
 
 
 ## Before the text box sees it: its own Esc would only stop the typing.
@@ -382,6 +392,12 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _loaded or _pin_box != null:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F1 or \
+			_help.visible and event.is_action_pressed("ui_cancel"):
+		if map == null or not map.visible:       # the map screen has its own buttons
+			_help.visible = not _help.visible
+		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("ui_cancel") and map != null and map.visible:
 		toggle_map()
@@ -422,6 +438,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_perf()
 
 
+var _model_mem := PackedByteArray()     # a password-protected whole model, kept for the map
 var map = null           # the in-app map (map_view.gd), made the first time M is pressed
 
 
@@ -438,15 +455,23 @@ func toggle_map() -> void:
 
 
 ## Make the (hidden) map if there is none yet. False if this cave cannot be mapped.
-func _need_map() -> bool:
+func _need_map(quiet := false) -> bool:
 	if map != null:
 		return true
-	if streamer == null:
-		_hud.flash("Maps need a cave in the streamed format", 3.0)
+	var source := {}
+	if streamer != null:
+		source = {"index": streamer._index, "path": streamer._file.get_path_absolute() if streamer._file else "", "mem": streamer._mem}
+	else:
+		var path := "" if not _model_mem.is_empty() else String(cave["folder"]).path_join(cave.get("model", "game/cave.glb"))
+		source = {"index": CaveMapper.model_index(path, _model_mem), "path": path, "mem": _model_mem}
+	if source["index"].is_empty():
+		push_warning("no map: unknown model layout")
+		if not quiet:
+			_hud.flash("This cave's file cannot be mapped", 3.0)
 		return false
 	map = Control.new()
 	map.set_script(preload("res://scripts/map_view.gd"))
-	map.streamer = streamer
+	map.source = source
 	map.camera = camera
 	map.cave = cave
 	map.visible = false
@@ -665,6 +690,7 @@ func _make_pause_menu() -> Control:
 	box.grow_vertical = Control.GROW_DIRECTION_BOTH
 	box.add_child(_make_label("Paused", 48))
 	for item in [["Resume", func(): _set_paused(false)],
+			["Controls", func(): _help.visible = true],
 			["Clear trail", func():
 				_set_paused(false)
 				clear_trail()],
@@ -684,11 +710,68 @@ func _make_pause_menu() -> Control:
 	_rock_button.add_theme_font_size_override("font_size", 22)
 	_rock_button.pressed.connect(_next_rock_mode)
 	box.add_child(_rock_button)
-	box.move_child(_rock_button, 3)
+	box.move_child(_rock_button, 4)
 	return shade
 
 
 var _rock_button: Button = null
+
+
+## The cave, which scan of it, and whose data it is. The full credit and licence are in the F1 list.
+func _first_line() -> String:
+	var who := str(cave.get("credit", ""))
+	if who.ends_with(")") and who.find(" (") > 0:        # leave out the equipment
+		who = who.left(who.rfind(" ("))
+	return "%s  ·  %s" % [cave.get("name", ""), who] if who != "" else str(cave.get("name", ""))
+
+
+var _help: Control
+
+
+## F1: all keys, and the full credit of the scan.
+func _make_help() -> Control:
+	var middle := CenterContainer.new()
+	middle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	middle.visible = false
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.08, 0.09, 0.11, 0.96)
+	style.set_content_margin_all(28)
+	style.set_corner_radius_all(10)
+	panel.add_theme_stylebox_override("panel", style)
+	middle.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 16)
+	panel.add_child(col)
+	col.add_child(_make_label("Controls", 30))
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 22)
+	grid.add_theme_constant_override("v_separation", 8)
+	col.add_child(grid)
+	var half := (CONTROLS.size() + 1) / 2
+	for i in half:
+		for k in [i, i + half]:
+			for j in 2:
+				var l := _make_label(CONTROLS[k][j] if k < CONTROLS.size() else "", 20)
+				l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+				l.custom_minimum_size.x = [110, 290][j]
+				if j == 0:
+					l.modulate = Color(1.0, 0.8, 0.25)
+				grid.add_child(l)
+	var about := _make_label("%s\nScan: %s\n%s" % [cave.get("name", ""), cave.get("credit", ""), cave.get("license", "")], 16)
+	about.modulate.a = 0.75
+	about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(about)
+	var b := Button.new()
+	b.text = "Close (F1)"
+	b.focus_mode = Control.FOCUS_NONE
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.add_theme_font_size_override("font_size", 20)
+	b.pressed.connect(func(): middle.visible = false)
+	col.add_child(b)
+	return middle
 
 
 func _make_label(text: String, size: int) -> Label:

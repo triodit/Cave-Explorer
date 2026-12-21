@@ -467,9 +467,9 @@ func _test_minimap(cave: Dictionary, folder: String) -> void:
 	cave["id"] = cave["id"] + "-minitest"
 	DirAccess.remove_absolute(MapNotes.path_for(cave))
 	DirAccess.make_dir_recursive_absolute(folder)
-	var t0 := Time.get_ticks_msec()
 	var view := _open_cave(cave)
 	await view.loaded
+	var t0 := Time.get_ticks_msec()
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var mm = view.minimap
 	_check("the cave opens in flashlight mode", not view.lit and view._lamp.visible and not view._sun.visible)
@@ -481,10 +481,22 @@ func _test_minimap(cave: Dictionary, folder: String) -> void:
 	_check("G switches flight mode, not the light", view.camera.mode != was and not view.lit)
 	await _key(KEY_G)
 	_check("the minimap is there when the cave opens", mm != null and mm.visible)
+	if mm == null:
+		get_tree().quit(1)
+		return
+	await _key(KEY_F1)
+	_check("F1 shows the list of keys", view._help.visible)
+	await _wait(0.1)
+	await _save(folder.path_join(cave["id"] + "_help.png"))
+	await _key(KEY_ESCAPE)
+	_check("Esc closes the list, not the game", not view._help.visible and not get_tree().paused)
+	await _key(KEY_F1)
+	await _key(KEY_F1)
+	_check("F1 closes it too", not view._help.visible)
 	while mm._all.is_empty() or mm._level.is_empty():
 		await get_tree().process_frame
-	print("minimap drawn %.1f s after opening (whole cave %d outlines, your level %d)" % [
-		(Time.get_ticks_msec() - t0) / 1000.0, mm._all["lines"].size(), mm._level["lines"].size()])
+	print("minimap drawn within %.1f s of the start (whole cave %d outlines, your level %d), map box %s" % [
+		(Time.get_ticks_msec() - t0) / 1000.0, mm._all["lines"].size(), mm._level["lines"].size(), mm._all["box"]])
 	await _wait(0.5)
 	print("flying with the minimap: %.0f fps" % await _measure_fps(2.0))
 	await _save(folder.path_join(cave["id"] + "_minimap.png"))
@@ -532,6 +544,9 @@ func _test_minimap(cave: Dictionary, folder: String) -> void:
 	_check("and N shows it again", mm.visible and mm.size_index == 0)
 	await _key(KEY_M)
 	_check("the big map hides the minimap", not mm.visible and view.map.visible)
+	if not view.map.notes.opts["made"] or view.map.mapper.busy():
+		await view.map.auto_done
+	_check("the big map draws itself, with cross-sections", view.map.plan["lines"].size() > 0 and view.map.views.size() > 1)
 	await _wait(0.5)
 	await _save(folder.path_join(cave["id"] + "_map_marks.png"))
 	await _key(KEY_M)

@@ -2,7 +2,7 @@ extends Control
 ## The minimap in the top-right corner while flying. The cave seen from above, turned so that
 ## where you look is up: the level you are on drawn solid, the rest of the cave faint, the way
 ## you came, your marks and pins. N: bigger, then hidden, then back.
-## It uses the map's plans (cave_mapper.gd), so it needs a cave in the streamed format.
+## It uses the map's plans (cave_mapper.gd).
 
 const SIZES := [[300.0, 40.0], [460.0, 120.0]]   ## [pixels across, metres across] per size
 const LEVEL_UP := 3.0           ## "your level": this far above and below you

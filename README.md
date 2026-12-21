@@ -108,6 +108,7 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
 | Shift + N | Clear the minimap's trail of where you've been (also in the pause menu) |
 | B | Leave a numbered mark where you are (Shift+B takes the nearest one away) |
 | H | Hide the on-screen display |
+| F1 | List of all controls, and the scan's full credit |
 | Esc | Pause menu (rock texture setting, back to the cave list, quit) |
 
 ## Licence

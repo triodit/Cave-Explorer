@@ -17,7 +17,7 @@ const HEIGHTS_WAIT := 0.12     ## seconds after the last slider move before the 
 
 enum Tool { MOVE, SECTION, SIDE }
 
-var streamer: Node             ## the tile streamer: knows where the cave's tiles are
+var source: Dictionary         ## where the cave's triangles are: "index", "path", "mem" (see cave_mapper.gd)
 var camera: Camera3D
 var cave: Dictionary
 var mapper := CaveMapper.new()
@@ -57,7 +57,7 @@ var _last_folder := ""
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	clip_contents = true
-	mapper.setup(streamer._index, streamer._file.get_path_absolute() if streamer._file else "", streamer._mem)
+	mapper.setup(source["index"], source["path"], source["mem"])
 	mapper.finished.connect(_on_finished)
 	band = Vector2(mapper.lo.y, mapper.hi.y)
 	notes.open(cave)

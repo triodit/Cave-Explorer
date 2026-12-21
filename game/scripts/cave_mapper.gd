@@ -9,6 +9,7 @@ extends RefCounted
 ##   section  the cave cut by a vertical plane, cleaned up to closed passage outlines
 ##   pick     the first rock hit by a ray (where a pin lands)
 ## Jobs run one after another on one background thread; the game keeps drawing meanwhile.
+## Caves that are one whole model (.glb) work too: model_index() finds the triangles inside the file.
 ## Same conventions as pipeline/make_map.py: north = game -Z, metres, true scale.
 ##
 ## Map lines are closed outlines (first point = last point) in metres, y pointing down the page:
@@ -17,6 +18,7 @@ extends RefCounted
 signal finished(tag: String, result: Dictionary)   ## on the main thread; result has "error" if it failed
 
 const BATCH_TILES := 64
+const BATCH_CHUNKS := 8           ## the same for whole models, whose chunks are much bigger
 const READERS := 6
 const MAX_SEGS := 4_000_000
 const MAX_TRIS := 30_000_000     ## plan and side view use the finest detail level below this
@@ -32,13 +34,17 @@ layout(set = 0, binding = 1, std430) buffer B { uint b[]; };
 """
 
 ## Reads triangle corners out of the packed tile data. TILE goes first in the push constants.
-const TILE := "vec3 lo; uint first; vec3 size; uint tris; uint wide; uint idx0; uint pad0; uint pad1;"
+const TILE := "vec3 lo; uint first; vec3 size; uint tris; uint wide; uint idx0; uint floats; uint pad1;"
 const MESH := """
 layout(set = 0, binding = 0, std430) readonly buffer Pos { uint pos[]; };
 layout(set = 0, binding = 1, std430) readonly buffer Idx { uint idx[]; };
 uint u16(uint j) { return (pos[j >> 1] >> ((j & 1u) * 16u)) & 0xffffu; }
 uint ix(uint j) { j += p.idx0; return p.wide != 0u ? idx[j] : (idx[j >> 1] >> ((j & 1u) * 16u)) & 0xffffu; }
-vec3 vert(uint i) { uint j = p.first + i * 3u; return p.lo + p.size * vec3(u16(j), u16(j + 1u), u16(j + 2u)) / 65535.0; }
+vec3 vert(uint i) {
+	uint j = p.first + i * 3u;
+	if (p.floats != 0u) return p.lo + vec3(uintBitsToFloat(pos[j]), uintBitsToFloat(pos[j + 1u]), uintBitsToFloat(pos[j + 2u]));
+	return p.lo + p.size * vec3(u16(j), u16(j + 1u), u16(j + 2u)) / 65535.0;
+}
 """
 
 var _thread: Thread
@@ -74,6 +80,82 @@ func setup(index: Dictionary, bin_path: String, mem: PackedByteArray) -> void:
 			_levels[level].append(t["lods"][level].duplicate(true))     # own copy: used on another thread
 		lo = lo.min(_v3(t["lo"]))
 		hi = hi.max(_v3(t["hi"]))
+
+
+## The same kind of index as tiles.json for a whole model (.glb, made by process_cave.py), pointing at
+## the triangles inside the file. The model comes from the file at path, or from mem when that is not
+## empty. Empty if the file is laid out in a way we do not know.
+static func model_index(path: String, mem: PackedByteArray) -> Dictionary:
+	var head: PackedByteArray
+	var json: PackedByteArray
+	if mem.is_empty():
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			return {}
+		head = f.get_buffer(20)
+		if head.size() == 20:
+			json = f.get_buffer(head.decode_u32(12))
+	elif mem.size() > 20:
+		head = mem.slice(0, 20)
+		json = mem.slice(20, 20 + head.decode_u32(12))
+	if json.is_empty() or head.decode_u32(0) != 0x46546C67:       # "glTF"
+		return {}
+	var g = JSON.parse_string(json.get_string_from_utf8())
+	if typeof(g) != TYPE_DICTIONARY or not g.get("extensionsRequired", []).is_empty():
+		return {}
+	var data := 20 + json.size() + 8
+	var chunks := {}               # chunk name -> {level: entry}
+	var levels := 1
+	for n in g.get("nodes", []):
+		if not n.has("mesh"):
+			continue
+		if n.has("matrix") or n.has("rotation") or n.has("scale"):
+			return {}
+		var move := _v3(n.get("translation", [0, 0, 0]))
+		var prims: Array = g["meshes"][int(n["mesh"])]["primitives"]
+		if prims.size() != 1 or not prims[0].has("indices"):
+			return {}
+		var pos := _span(g, int(prims[0]["attributes"]["POSITION"]), data)
+		var idx := _span(g, int(prims[0]["indices"]), data)
+		if pos.is_empty() or idx.is_empty() or pos[2] != 5126 or not idx[2] in [5123, 5125]:
+			return {}
+		var a: Dictionary = g["accessors"][int(prims[0]["attributes"]["POSITION"])]
+		var low := _v3(a["min"]) + move
+		var size := _v3(a["max"]) - _v3(a["min"])
+		var parts := str(n.get("name", "")).rsplit("_l", true, 1)
+		var level := int(parts[1]) if parts.size() == 2 and parts[1].is_valid_int() else 0
+		var chunk := parts[0] if parts.size() == 2 else str(n.get("name", chunks.size()))
+		levels = maxi(levels, level + 1)
+		if not chunks.has(chunk):
+			chunks[chunk] = {}
+		chunks[chunk][level] = {"lo": [low.x, low.y, low.z], "size": [size.x, size.y, size.z], "tris": int(idx[3]) / 3,
+				"move": move, "parts": {"pos": pos, "idx": idx}}
+	if chunks.is_empty():
+		return {}
+	var tiles := []
+	for c in chunks.values():
+		var lods := []
+		for level in levels:       # a chunk without this level: its next finer one, else any
+			var k := level
+			while k > 0 and not c.has(k):
+				k -= 1
+			lods.append(c[k] if c.has(k) else c.values()[0])
+		var l0: Dictionary = lods[0]
+		tiles.append({"lo": l0["lo"], "hi": [l0["lo"][0] + l0["size"][0], l0["lo"][1] + l0["size"][1], l0["lo"][2] + l0["size"][2]], "lods": lods})
+	return {"levels": range(levels), "tiles": tiles}
+
+
+## Where an accessor's numbers are in the file: [offset, bytes, component type, count]. Empty if not tightly packed.
+static func _span(g: Dictionary, i: int, data: int) -> Array:
+	var a: Dictionary = g["accessors"][i]
+	if a.has("sparse") or not a.has("bufferView"):
+		return []
+	var v: Dictionary = g["bufferViews"][int(a["bufferView"])]
+	var type := int(a["componentType"])
+	var each: int = (2 if type == 5123 else 4) * (3 if a["type"] == "VEC3" else 1)
+	if int(v.get("byteStride", each)) != each or int(v.get("buffer", 0)) != 0:
+		return []
+	return [data + int(v.get("byteOffset", 0)) + int(a.get("byteOffset", 0)), int(a["count"]) * each, type, int(a["count"])]
 
 
 ## Outline from above, only of rock between the heights band.x and band.y (game y).
@@ -203,17 +285,18 @@ func _read(lods: Array, first: int, count: int, k: int, out: Array) -> void:
 				buf = f.get_buffer(n)
 			else:
 				buf = _mem.slice(off, off + n)
-			got.append(buf.decompress(int(l["raw"][part]), FileAccess.COMPRESSION_DEFLATE))
+			got.append(buf if l.has("move") else buf.decompress(int(l["raw"][part]), FileAccess.COMPRESSION_DEFLATE))
 		out[j] = got
 
 
 ## Runs a shader over every triangle of the given tiles. The shader's push constants start with
 ## TILE; rest (a multiple of 16 bytes) follows. bufs are bound after the tile data.
 func _each_tile(lods: Array, pipe: Array, bufs: Array, rest: PackedByteArray) -> void:
-	for first in range(0, lods.size(), BATCH_TILES):
+	var batch := BATCH_CHUNKS if not lods.is_empty() and lods[0].has("move") else BATCH_TILES
+	for first in range(0, lods.size(), batch):
 		if _quit:
 			return
-		var count := mini(BATCH_TILES, lods.size() - first)
+		var count := mini(batch, lods.size() - first)
 		var out := []
 		out.resize(count)
 		var ths := []
@@ -231,7 +314,7 @@ func _each_tile(lods: Array, pipe: Array, bufs: Array, rest: PackedByteArray) ->
 			var wide: bool = out[j][1].size() > int(l["tris"]) * 6
 			while wide and idx.size() % 4 != 0:
 				idx.append(0)
-			tiles.append([l, pos.size() / 2, wide, idx.size() / (4 if wide else 2)])
+			tiles.append([l, pos.size() / (4 if l.has("move") else 2), wide, idx.size() / (4 if wide else 2)])
 			pos.append_array(out[j][0])
 			idx.append_array(out[j][1])
 		while pos.size() % 4 != 0:
@@ -250,6 +333,12 @@ func _each_tile(lods: Array, pipe: Array, bufs: Array, rest: PackedByteArray) ->
 			push.encode_u32(28, int(l["tris"]))
 			push.encode_u32(32, 1 if t[2] else 0)
 			push.encode_u32(36, t[3])
+			if l.has("move"):         # corners as plain metres from here, not as shares of the box
+				var m: Vector3 = l["move"]
+				push.encode_float(0, m.x)
+				push.encode_float(4, m.y)
+				push.encode_float(8, m.z)
+				push.encode_u32(40, 1)
 			push.append_array(rest)
 			_run(pipe, us, push, (int(l["tris"]) + 63) / 64, 1)
 		_rd.submit()

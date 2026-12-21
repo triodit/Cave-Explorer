@@ -1,6 +1,6 @@
 extends Control
 ## On-screen instruments: compass band (top), artificial horizon (bottom centre),
-## flight-mode label, a permanent key tip, and a big message that flashes briefly.
+## flight-mode label (only when it is not the usual one), a short key tip, and a big message that flashes briefly.
 ## H hides/shows all of it (handled in cave_view.gd).
 
 const BAND_WIDTH := 640.0
@@ -34,12 +34,10 @@ func _ready() -> void:
 	_mode_label.position = Vector2(20, 16)
 
 	_tip = _label(18, Color(1, 1, 1, 0.75))
-	_tip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	_tip.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_tip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	_tip.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_tip.offset_right = -16
+	_tip.offset_left = 16
 	_tip.offset_bottom = -12
-	_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	_flash = _label(28, Color.WHITE)
 	_flash.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -51,7 +49,7 @@ func _ready() -> void:
 
 
 func update_tip() -> void:
-	_tip.text = "F: flashlight / lit  |  G: flight mode  |  M: map  |  N: minimap (Shift: clear trail)  |  B: leave a mark  |  X: cross-section here  |  P: pin  |  H: hide HUD  |  Esc: menu"
+	_tip.text = "F: flashlight   M: map   Esc: menu   F1: all controls"
 
 
 func set_mode_text(text: String) -> void:
