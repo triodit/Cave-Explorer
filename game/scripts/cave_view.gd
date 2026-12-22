@@ -23,7 +23,7 @@ const CONTROLS := [
 	["Shift", "Faster"], ["Mouse wheel", "Flying speed"], ["G", "Upright / Starfighter flying"], ["Q / E", "Roll (Starfighter)"],
 	["F", "Flashlight / whole cave lit"], ["M", "Map"], ["N", "Minimap: size, off"], ["Shift + N", "Clear the trail"],
 	["B", "Leave a mark"], ["Shift + B", "Take the nearest mark away"], ["P", "Pin with a note"], ["X", "Cross-section here"],
-	["K", "Compass on / off"], ["L", "Level gauge on / off"], ["H", "Hide the display"], ["F3", "Frame rate and memory"], ["F1", "This list"], ["Esc", "Menu"],
+	["K", "Compass on / off"], ["L", "Level gauge on / off (each flight mode)"], ["H", "Hide the display"], ["F3", "Frame rate and memory"], ["F1", "This list"], ["Esc", "Menu"],
 ]
 
 var cave: Dictionary
@@ -682,6 +682,8 @@ func hide_overlay() -> void:
 func _set_paused(p: bool) -> void:
 	get_tree().paused = p
 	_pause.visible = p
+	if p:
+		_level_button.text = _level_text()      # the setting of the flight mode you are in
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if p else Input.MOUSE_MODE_CAPTURED
 
 
@@ -751,7 +753,8 @@ func _toggle_compass() -> void:
 
 
 func _level_text() -> String:
-	return "Level gauge: on" if _hud.level else "Level gauge: off"
+	var m := "Starfighter" if camera.mode == FlyCamera.Mode.STARFIGHTER else "Upright"
+	return "Level gauge (%s): %s" % [m, "on" if _hud.level else "off"]
 
 
 ## L, or the button in the pause menu.

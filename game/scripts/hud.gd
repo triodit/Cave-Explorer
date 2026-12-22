@@ -1,5 +1,5 @@
 extends Control
-## On-screen instruments: compass band (top; K switches it), level gauge with pitch and roll (bottom centre; L switches it),
+## On-screen instruments: compass band (top; K switches it), level gauge with pitch and roll (bottom centre; L switches it, separately per flight mode),
 ## flight-mode label (only when it is not the usual one), a short key tip, and a big message that flashes briefly.
 ## H hides/shows all of it (handled in cave_view.gd).
 
@@ -15,11 +15,17 @@ const INK := Color(1, 1, 1, 0.92)
 const MARK := Color(1.0, 0.80, 0.25)
 const PANEL := Color(0, 0, 0, 0.45)
 
+const FlyCamera := preload("res://scripts/fly_camera.gd")
 const SETTINGS := "user://settings.cfg"
+const LEVEL_KEY := {FlyCamera.Mode.UPRIGHT: "level_gauge_upright", FlyCamera.Mode.STARFIGHTER: "level_gauge_starfighter"}
 
 var camera: Camera3D
 var compass := true              # the player's choices, remembered between runs
-var level := true
+var _level := {}                 # flight mode -> level gauge on; off in Upright and on in Starfighter until changed
+## The level gauge setting for the flight mode you are in.
+var level: bool:
+	get:
+		return camera != null and bool(_level.get(camera.mode, false))
 
 var _font: Font
 var _mode_label: Label
@@ -53,7 +59,8 @@ func _ready() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(SETTINGS)
 	compass = bool(cfg.get_value("view", "compass", true))
-	level = bool(cfg.get_value("view", "level_gauge", true))
+	for m in LEVEL_KEY:
+		_level[m] = bool(cfg.get_value("view", LEVEL_KEY[m], m == FlyCamera.Mode.STARFIGHTER))
 
 
 func set_compass(on: bool) -> void:
@@ -62,12 +69,14 @@ func set_compass(on: bool) -> void:
 
 
 func set_level(on: bool) -> void:
-	level = on
-	_remember("level_gauge", on)
+	if camera == null:
+		return
+	_level[camera.mode] = on
+	_remember(LEVEL_KEY[camera.mode], on)
 
 
 func shows_horizon() -> bool:
-	return camera != null and level
+	return level
 
 
 func _remember(key: String, on: bool) -> void:
