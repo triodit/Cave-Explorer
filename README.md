@@ -8,7 +8,7 @@
 
 ## Download the beta
 
-**[Cave Explorer v0.5.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.5.0-beta)** (37 MB)
+**[Cave Explorer v0.5.1-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.5.1-beta)** (37 MB)
 
 Unzip it anywhere and run `CaveExplorer.exe`. The game itself is small: you download only
 the caves you want, from inside the game.
@@ -17,6 +17,9 @@ the caves you want, from inside the game.
 - A basic dedicated graphics card (integrated graphics may struggle with the big caves).
   Making maps needs a card with Vulkan.
 - Cave downloads range from 1 MB to about 815 MB (all 7 beta caves together: 1.2 GB)
+
+New in 0.5.1: the level gauge (pitch and roll) can be shown in any flight mode. L switches it on or off, and each
+flight mode remembers its own choice: it starts off in Upright and on in Starfighter. It also has a button in the Esc menu.
 
 New in 0.5: K switches the compass on and off, and the level gauge only shows in Starfighter mode. There is also
 a separate, optional tool that cleans noise out of cave scans: see [Clean up a noisy scan](#clean-up-a-noisy-scan).
@@ -81,7 +84,7 @@ not changed or thinned, so you can carry on in CloudCompare or any other program
 your computer's memory.
 
 - **Get it:** download `cave-denoise-v1.0-win64.zip` (49 MB) from the
-  [release page](https://github.com/triodit/Cave-Explorer/releases/tag/v0.5.0-beta), unzip it, and drag your scan and
+  [release page](https://github.com/triodit/Cave-Explorer/releases/tag/v0.5.1-beta), unzip it, and drag your scan and
   trajectory onto `Drop scan here.bat`. Nothing to install. The step-by-step guide is in the zip, and
   [here](tools/cave-denoise/README.md).
 - **Good to know:** it needs the trajectory to do its best work. It has been tested on one cave so far, so always check

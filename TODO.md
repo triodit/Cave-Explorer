@@ -14,6 +14,7 @@
 - [x] v0.3.0-beta: maps made in the game, smoother flying (Vulkan renderer, detail levels blend)
 - [x] v0.4.0-beta: minimap and marks, rock texture for grey scans, flashlight first, short on-screen text
 - [x] v0.5.0-beta: compass toggle, level gauge only in Starfighter, and `cave-denoise` as a separate download
+- [x] v0.5.1-beta: level gauge on/off with L in any flight mode (starts on only in Starfighter)
 - [x] Push code to github.com/triodit/Cave-Explorer (MIT for code, caves keep their own licences)
 - [ ] Double-click file association for `.cave` (needs an installer; for now use "Open with")
 
