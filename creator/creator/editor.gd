@@ -191,10 +191,11 @@ func _show_start() -> void:
 	var at := Vector3(p[0], p[1], p[2])
 	var dir := Vector3(l[0], l[1], l[2]).normalized()
 	var glow := StandardMaterial3D.new()
-	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glow.albedo_color = CreatorUI.GOOD
-	var size := clampf(_bounds_size().length() / 60.0, 0.08, 0.35)
-	for part in [[0.0, size, size * 1.6, size * 1.6], [size * 0.35, size * 0.35, size * 1.8, 0.0]]:     # head, shaft
+	glow.emission_enabled = true                 # seen in the dark, but still shaded, so it reads as an arrow
+	glow.emission = CreatorUI.GOOD.darkened(0.65)
+	var size := clampf(_bounds_size().length() / 300.0, 0.03, 0.1)
+	for part in [[0.0, size, size * 2.6, size * 3.3], [size * 0.32, size * 0.32, size * 4.0, 0.0]]:     # head, shaft
 		var c := CylinderMesh.new()
 		c.top_radius = part[0]
 		c.bottom_radius = part[1]
@@ -212,7 +213,7 @@ func _show_start() -> void:
 	text.modulate = CreatorUI.GOOD
 	text.visibility_range_end = 0.0
 	add_child(text)
-	text.global_position = at + Vector3(0, size * 1.4, 0)
+	text.global_position = at + Vector3(0, size * 1.6, 0)
 	text.reparent(_start_mark)
 
 

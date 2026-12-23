@@ -5,6 +5,7 @@ extends Node
 ##   --test=cancel --scan=FILE --out=FOLDER       stop a build half way, then go on with it
 ##   --test=bad --scan=FILE --out=FOLDER          what the import screen says about a file, and the build if it can start
 ##   --test=home --out=FOLDER                     a picture of the first screen
+##   --test=mark --project=FOLDER --out=FOLDER    the start arrow of a built project, from a little way off
 ## Prints PASS or FAIL lines and ends with exit code 0 or 1. Use --projects= so your own are left alone.
 
 var app
@@ -101,6 +102,21 @@ func _test_home() -> void:
 	app.show_home()
 	await shot("home")
 
+
+func _test_mark() -> void:
+	app.show_editor(CaveProject.open(_arg("project")))
+	var e = app.current
+	await until(func(): return e._loaded, 60)
+	var at := _v(e.cave["start_position"])
+	var look := _v(e.cave["start_look"])
+	e.camera.global_position = at - look * 1.2 + look.cross(Vector3.UP) * 1.0 + Vector3(0, 0.5, 0)
+	e.camera.look_at(at + look * 0.3)
+	e.camera.sync_angles()
+	await shot("start-arrow", 2.0)
+	check(e._start_mark.visible, "the start arrow shows from a little way off")
+	e.go_to_start()
+	await shot("start-arrow-hidden", 1.0)
+	check(not e._start_mark.visible, "and not when you are in it")
 
 func _fill_import() -> void:
 	app.show_new()
