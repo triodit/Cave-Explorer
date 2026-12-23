@@ -22,6 +22,7 @@ var camera: Camera3D
 var cave: Dictionary
 var mapper := CaveMapper.new()
 var notes := MapNotes.new()
+var tags: Array = []           ## location tags that came with the cave (cave_tags.gd)
 var plan := {}                 ## the plan on screen
 var views := {}                ## cut name -> its drawn lines
 var problems := {}             ## cut name -> why it could not be drawn
@@ -602,7 +603,7 @@ func _build() -> Dictionary:
 			shown.append(v)
 	var o: Dictionary = notes.opts.duplicate()
 	o["levels"] = "all levels" if _is_full() else _band_text()
-	return MapSheet.build(cave, plan, shown, notes.pins.filter(_pin_shown), o)
+	return MapSheet.build(cave, plan, shown, (tags + notes.pins).filter(_pin_shown), o)
 
 
 func _pin_shown(p: Dictionary) -> bool:
@@ -775,6 +776,10 @@ func _draw_over() -> void:
 			_over.draw_circle(b, 6, CUT)
 	if _drag == "new":
 		_draw_cut(_from, _to, clampf((_to - _from).length() / _xf.x.x * 0.15, 2.0, 30.0) if _tool == Tool.SIDE else 0.0, 3.0)
+	for t in tags:
+		if _pin_shown(t):
+			_over.draw_circle(_screen(t["pos"]), 5, CaveTags.MAP_COLOUR)
+			_tag(_over, _screen(t["pos"]) + Vector2(9, 6), t["text"], CaveTags.MAP_COLOUR, 15)
 	for p in notes.pins:
 		if _pin_shown(p):
 			_over.draw_circle(_screen(p["pos"]), 5, PIN)

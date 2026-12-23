@@ -155,11 +155,12 @@ func _draw_over() -> void:
 		shown.append(t * Vector2(camera.global_position.x, camera.global_position.z))
 		_over.draw_polyline(shown, TRAIL, 2.0, true)
 	var y := camera.global_position.y
-	for p in map.notes.pins:
+	for p in map.tags + map.notes.pins:
 		var s: Vector2 = t * Vector2(p["pos"].x, p["pos"].z)
 		if Rect2(Vector2.ZERO, size).grow(-4).has_point(s):
 			var near := absf(p["pos"].y - y) < LEVEL_DOWN + 2.0
-			_over.draw_circle(s, 4.5, PIN if near else Color(PIN, 0.45))
+			var dot := CaveTags.COLOUR if p in map.tags else PIN
+			_over.draw_circle(s, 4.5, dot if near else Color(dot, 0.45))
 	for m in map.notes.marks:
 		var s: Vector2 = t * Vector2(m["pos"].x, m["pos"].z)
 		var near := absf(m["pos"].y - y) < LEVEL_DOWN + 2.0

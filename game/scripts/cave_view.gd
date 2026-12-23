@@ -30,6 +30,7 @@ var cave: Dictionary
 var camera: Camera3D
 var streamer = null    # the tile streamer, when the cave uses the streamed tile format
 var lit := false     # false = flashlight only (default), true = whole cave lit
+var tags: Array = [] # location tags that came with the cave (cave_tags.gd)
 
 var _lamp: SpotLight3D
 var _sun: DirectionalLight3D
@@ -46,6 +47,7 @@ var _loaded := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS   # so Esc works while paused
+	tags = CaveTags.of(cave)
 
 	# Very dark, slightly blue cave air, with a little ambient light so
 	# nothing is ever pure black.
@@ -181,6 +183,7 @@ func _start() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_on_mode_changed(camera.mode)
 	_hud.flash(WELCOME, 4.0)
+	_show_tags()
 	if _need_map(true):         # the minimap draws from the map; also shows pins and marks from last time
 		_make_minimap()
 	loaded.emit()
@@ -480,6 +483,7 @@ func _need_map(quiet := false) -> bool:
 	map.source = source
 	map.camera = camera
 	map.cave = cave
+	map.tags = tags
 	map.visible = false
 	_hud.get_parent().add_child(map)
 	map.cut_ready.connect(func(cut, error):
@@ -673,6 +677,19 @@ func _show_pins() -> void:
 		_pin_marks.add_child(l)
 
 
+var _tag_labels: Node3D = null
+
+
+## The cave maker's tags float in the cave as labels.
+func _show_tags() -> void:
+	if _tag_labels:
+		_tag_labels.queue_free()
+	_tag_labels = Node3D.new()
+	add_child(_tag_labels)
+	for t in tags:
+		_tag_labels.add_child(CaveTags.label(t))
+
+
 ## Hide HUD, credit and help text (used for clean comparison pictures).
 func hide_overlay() -> void:
 	_hud.visible = false
@@ -774,6 +791,10 @@ func _first_line() -> String:
 var _help: Control
 
 
+func _controls() -> Array:
+	return CONTROLS
+
+
 ## F1: all keys, and the full credit of the scan.
 func _make_help() -> Control:
 	var middle := CenterContainer.new()
@@ -796,11 +817,12 @@ func _make_help() -> Control:
 	grid.add_theme_constant_override("h_separation", 22)
 	grid.add_theme_constant_override("v_separation", 8)
 	col.add_child(grid)
-	var half := (CONTROLS.size() + 1) / 2
+	var keys := _controls()
+	var half := (keys.size() + 1) / 2
 	for i in half:
 		for k in [i, i + half]:
 			for j in 2:
-				var l := _make_label(CONTROLS[k][j] if k < CONTROLS.size() else "", 20)
+				var l := _make_label(keys[k][j] if k < keys.size() else "", 20)
 				l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 				l.custom_minimum_size.x = [110, 290][j]
 				if j == 0:
