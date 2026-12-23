@@ -26,6 +26,9 @@ The script runs in the "cave" Python environment:
 `--id` is the folder name (short, no spaces). `--name`, `--credit` and `--license` are shown
 on the cave's menu card. If the cave comes out lying on its side, run it again with `--up y`.
 
+`convert_cave.py` runs these steps for the separate program Cave Level Creator, which needs no command line
+(see [creator/README.md](../creator/README.md)).
+
 ## What it makes
 
     D:\CaveGame\caves\my-cave\

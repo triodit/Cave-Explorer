@@ -55,6 +55,10 @@ def log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+def progress(stage, done, total):
+    """Called as the work goes on. convert_cave.py (Cave Level Creator) puts its own function here."""
+
+
 # ------------------------------------------------------------------ reading the current model
 
 def read_chunks(glb: Path, lod=0):
@@ -567,10 +571,14 @@ def build(cave_id, caves_root, jobs_root, workers, fine, split, quality, replan=
     log(f"{cave_id}: {len(jl['jobs']) - len(todo)} of {len(jl['jobs'])} tiles already built, "
         f"{len(todo)} to go on {workers} workers")
     failed = []
+    finished = len(jl["jobs"]) - len(todo)
+    progress("tiles", finished, len(jl["jobs"]))
     if todo:
         import multiprocessing as mp
         with mp.get_context("spawn").Pool(workers, maxtasksperchild=4) as pool:
             for path, err in pool.imap_unordered(_work_entry, todo):
+                finished += 1
+                progress("tiles", finished, len(jl["jobs"]))
                 if err:
                     failed.append(path)
                     log(f"  FAILED {Path(path).name}: {err}")

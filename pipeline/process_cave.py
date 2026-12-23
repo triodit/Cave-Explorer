@@ -60,6 +60,10 @@ def log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+def progress(stage, done, total):
+    """Called as the work goes on. convert_cave.py (Cave Level Creator) puts its own function here."""
+
+
 # ---------------------------------------------------------------- step 1
 def copy_raw(src: Path, cave_dir: Path):
     raw_dir = cave_dir / "raw"
@@ -105,16 +109,23 @@ def read_gltf(src: Path):
     Returns vertices (world space, node transforms applied), triangles,
     per-vertex UVs (or None), per-triangle texture index, and the texture images.
     """
+    import base64
     import tempfile
+
+    def uri_bytes(uri):                      # a file next to it, or the data itself written as text
+        return base64.b64decode(uri.split(",", 1)[1]) if uri.startswith("data:") else (src.parent / uri).read_bytes()
     data = src.read_bytes()
     if data[:4] == b"glTF":
         jlen = struct.unpack("<I", data[12:16])[0]
         js = json.loads(data[20:20 + jlen])
-        blen = struct.unpack("<I", data[20 + jlen:24 + jlen])[0]
-        buffers = [data[28 + jlen:28 + jlen + blen]]
+        if len(data) >= 28 + jlen:
+            blen = struct.unpack("<I", data[20 + jlen:24 + jlen])[0]
+            buffers = [data[28 + jlen:28 + jlen + blen]]
+        else:
+            buffers = [uri_bytes(b["uri"]) for b in js["buffers"]]
     else:
         js = json.loads(data)
-        buffers = [(src.parent / b["uri"]).read_bytes() for b in js["buffers"]]
+        buffers = [uri_bytes(b["uri"]) for b in js["buffers"]]
     if js.get("extensionsRequired"):
         raise SystemExit(f"{src.name} needs glTF extensions we can't read: {js['extensionsRequired']}")
     ctype = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
@@ -146,7 +157,7 @@ def read_gltf(src: Path):
         if "bufferView" in im:
             raw, _ = view_bytes(im["bufferView"])
         else:
-            raw = (src.parent / im["uri"]).read_bytes()
+            raw = uri_bytes(im["uri"])
         f = tmp / f"img{i}.{'png' if raw[:4] == b'\x89PNG' else 'jpg'}"
         f.write_bytes(raw)
         images.append(np.asarray(o3d.io.read_image(str(f))))
@@ -494,6 +505,7 @@ def build_chunks(xyz, rgb):
     cut it to the chunk's box, smooth away scanner noise, then make three levels
     of detail. Chunk borders are protected while simplifying so neighbours still meet.
     """
+    progress("surface", 0, 0)
     pcd = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz))
     pcd.colors = o3d.utility.Vector3dVector(rgb)
     spacing = median_spacing(xyz)
@@ -528,6 +540,7 @@ def build_chunks(xyz, rgb):
     stats = {"poisson": 0, "trimmed_area_pct": [], "lod0": 0, "all": 0}
     t_all = time.time()
     for k, (lo, hi, n_core) in enumerate(boxes):
+        progress("surface", k, len(boxes))
         sel = np.all((pts >= lo - margin) & (pts <= hi + margin), axis=1)
         sub = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts[sel]))
         sub.normals = o3d.utility.Vector3dVector(nrm[sel])
@@ -826,14 +839,22 @@ def main():
     if a.point_budget:
         MESH_POINT_BUDGET = a.point_budget
 
-    t0 = time.time()
     cave_dir = a.caves_root / a.id
-    (cave_dir / "game").mkdir(parents=True, exist_ok=True)
-
     raw = prepare_input(copy_raw(a.input, cave_dir))
+    build_cave(raw, cave_dir, a)
+
+
+def build_cave(raw: Path, cave_dir: Path, a):
+    """Everything after the input is ready: clean, surface, model, picture, start spot, cave.json.
+    a has id, name, credit, license, source_url, up, voxel and reuse_master."""
+    t0 = time.time()
+    (cave_dir / "game").mkdir(parents=True, exist_ok=True)
     xyz, rgb, info = pdal_clean(raw, cave_dir / "master" / "cave.copc.laz", a.voxel, a.reuse_master)
     chunks, spacing, stats = build_chunks(xyz, rgb)
     del xyz, rgb
+    if not chunks:
+        raise SystemExit("no surface could be built from these points")
+    progress("model", 0, 0)
 
     final = cave_dir / "game" / "cave.glb"
     ranges = write_glb_chunks(final, chunks, a.up)
