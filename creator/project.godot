@@ -1,0 +1,51 @@
+; Cave Level Creator - the program for people who make caves for Cave Explorer.
+; It shares the player's scripts and shaders: sync.ps1 copies them from the game folder before every
+; run and build, so what an author sees is what players get. This is a project of its own, so nothing
+; of the editor can end up in the player's game, and settings and files of the two never mix.
+
+config_version=5
+
+[application]
+
+config/name="Cave Level Creator"
+config/description="Turn a cave scan into a level for Cave Explorer."
+config/version="0.1.0-beta"
+config/icon="res://icon.png"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.8", "Mobile")
+
+[cave_explorer]
+
+; the shared scripts look at these: no online lists and no developer folder here
+catalog_urls=PackedStringArray()
+use_dev_caves=false
+caves_folder=""
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[shader_globals]
+
+rock_mix={
+"type": "float",
+"value": 0.0
+}
+rock_tex={
+"type": "sampler2D",
+"value": ""
+}
+rock_cracks={
+"type": "sampler2D",
+"value": ""
+}
+
+[rendering]
+textures/vram_compression/compress_with_gpu=false
+rendering_device/fallback_to_opengl3=true
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+anti_aliasing/quality/msaa_3d=1

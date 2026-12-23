@@ -151,6 +151,8 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
   3 detail levels, colour, thumbnail. `package_cave.py` makes `.cave` files (optionally
   password protected) and `make_catalog.py` writes the cave list the game downloads.
   See [pipeline/README.md](pipeline/README.md).
+- `creator/`: Cave Level Creator, a separate program for people who make caves: import a scan, set the start,
+  place tags, export a `.cave`. It is not part of the game. See [creator/README.md](creator/README.md).
 - `tools/cave-denoise/`: the scan cleaning tool (Python with laspy, NumPy and SciPy). `build.ps1` makes the Windows zip.
 - `game/`: Godot 4.8 project (Mobile renderer, Vulkan). Open `game/project.godot` in Godot 4.8.
   The public cave list is `catalog/catalog-v2.json` (streamed tile packs, release `caves-v2`;

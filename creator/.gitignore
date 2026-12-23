@@ -1,0 +1,4 @@
+.godot/
+# copied from the game folder by sync.ps1, never edited here
+/scripts/
+/shaders/
