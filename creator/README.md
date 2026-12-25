@@ -4,7 +4,7 @@ A Windows program for people who make caves for Cave Explorer: pick a scan, buil
 the start and place tags, and export one `.cave` file. Players never see it. It is a Godot project of its own,
 so nothing of it can end up in the player's game, and settings and files of the two never mix.
 
-What users are told is in [README-download.txt](README-download.txt).
+What users are told is in the [guide](../docs/level-creator.md) and [README-download.txt](README-download.txt).
 
 ## How it is put together
 
@@ -14,6 +14,8 @@ What users are told is in [README-download.txt](README-download.txt).
 | `scripts/`, `shaders/` | copies of the game's own, made by `sync.ps1` and not in git. Change them in `game/`, never here |
 | `../pipeline/convert_cave.py` | the converter: runs the usual pipeline steps and reports to `build/status.json` |
 | `bundle_converter.py` | copies the Python, PDAL and Open3D the converter needs out of the pipeline's conda environment |
+| `stand_in_dll.py` | writes an empty `spatialite.dll`: the usual one has GPL parts, and the converter does not use it |
+| `licences/`, `godot_licences.gd` | notices and licence texts that go into the download |
 | `build.ps1` | makes the folder people download |
 
 The editor (`editor.gd`) is the game's `cave_view.gd` with a panel, so authors see what players get.
@@ -29,7 +31,7 @@ An optional key in `cave.json`, in game coordinates (metres, Y up):
     "tags": [{"text": "Big formation", "pos": [1.2, -0.4, 3.0]}]
 
 The game shows them in the cave and on the map, in another colour than the player's own pins, which are kept
-elsewhere (`game/scripts/cave_tags.gd`). Versions up to 0.5.1 ignore the key. The start is `start_position` and
+elsewhere (`game/scripts/cave_tags.gd`). Cave Explorer 0.6.0 and newer show them; older versions ignore the key. The start is `start_position` and
 `start_look`, which those versions read already.
 
 ## Run from source

@@ -15,7 +15,7 @@ Turns a laser scan of a cave into a level for Cave Explorer.
      T  put a tag on what you look at
    Everything is saved as you go.
 4. Export .cave file: one file to send to players. A password is optional.
-   Players open it in Cave Explorer with "Open cave file...".
+   Players open it in Cave Explorer with "Open cave file...". They need version 0.6.0 or newer to see tags.
 
 A finished .cave can be opened again to change its start, tags or details.
 
@@ -24,4 +24,7 @@ How long, and how big?
   The program warns when a scan is probably too big for your PC.
   Your projects are kept in the folder "Cave Level Creator" in your user folder.
 
-Licences: LICENSE.txt, and converter\licences for the parts the converter is made of.
+Windows may warn about an unknown publisher, because the program is not signed: More info, then Run anyway.
+
+Guide: https://github.com/triodit/Cave-Explorer/blob/main/docs/level-creator.md
+Licences: LICENSE.txt, GODOT-LICENCES.txt, and converter\licences for the parts the converter is made of.

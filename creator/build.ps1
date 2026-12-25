@@ -33,6 +33,8 @@ if ($Converter) {
 }
 Copy-Item (Join-Path (Split-Path $PSScriptRoot) "LICENSE") "$out\LICENSE.txt"
 Copy-Item "$PSScriptRoot\README-download.txt" "$out\README.txt"
+& $Godot --headless --path $PSScriptRoot --script "$PSScriptRoot\godot_licences.gd" -- "$out\GODOT-LICENCES.txt" | Out-Null
+if (-not (Test-Path "$out\GODOT-LICENCES.txt")) { throw "no Godot licences" }
 $size = (Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum
 "built $out ({0:n0} MB)" -f ($size / 1e6)
 $global:LASTEXITCODE = 0

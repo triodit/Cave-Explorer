@@ -1,0 +1,29 @@
+Parts of the converter
+======================
+
+The converter is Python with PDAL, Open3D and the libraries they need. packages.txt lists every package with its
+version and licence. The folders here hold the licence texts that came with them.
+
+- Open3D is under the MIT licence (open3d-licence.txt). The libraries built into it are in open3d-parts.txt.
+- The Intel oneAPI Math Kernel Library is under the Intel Simplified Software License (mkl/license.txt).
+- The Microsoft Visual C++ runtime files are redistributed under Microsoft's terms (vc14_runtime, vcomp14).
+- Portions of this software are copyright The FreeType Project (www.freetype.org). All rights reserved.
+  FreeType is used here under the FreeType License (libfreetype6/FTL.TXT), not under the GPL.
+- This software is based in part on the work of the Independent JPEG Group.
+- SQLite is in the public domain.
+- godot/godot.exe is the Godot editor, under the MIT licence. See GODOT-LICENCES.txt next to CaveLevelCreator.exe.
+
+Parts under the LGPL 2.1
+------------------------
+They are separate, unchanged DLLs from conda-forge. You may replace them with your own versions, and you may take
+the program apart to find problems that causes. Their source code:
+
+- GEOS (geos.dll, geos_c.dll):    https://download.osgeo.org/geos/geos-3.15.1.tar.bz2
+  how conda-forge built it:       https://github.com/conda-forge/geos-feedstock
+- GNU libiconv (iconv.dll):       https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz
+  how conda-forge built it:       https://github.com/conda-forge/libiconv-feedstock
+
+Left out
+--------
+Library/bin/spatialite.dll is not SpatiaLite. It is a small stand-in that does nothing, made by stand_in_dll.py in
+the Cave Explorer repository. The converter does not use SpatiaLite, and its usual build contains GPL parts.

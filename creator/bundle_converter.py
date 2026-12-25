@@ -20,7 +20,10 @@ from pathlib import Path
 
 import pefile
 
+import stand_in_dll
+
 PIPELINE = Path(__file__).resolve().parent.parent / "pipeline"
+NOTICES = Path(__file__).resolve().parent / "licences"
 APP = ["convert_cave.py", "process_cave.py", "tile_cave.py", "tiles_to_gpu.gd"]
 
 # Lib without what a converter never uses
@@ -99,6 +102,7 @@ def main():
     for d in [env, env / "Library/bin", env / "DLLs"]:         # beside python.exe first: always found from there
         for f in d.glob("*.dll"):
             where.setdefault(f.name.lower(), f)
+    where.pop("spatialite.dll", None)                            # has GPL parts; see stand_in_dll.py
     have = {p.name.lower() for p in taken}
     todo = [env / p for p in taken if p.suffix in (".dll", ".pyd", ".exe")]
     todo += [where[n] for n in LATE + RUNTIME if n in where]
@@ -117,12 +121,23 @@ def main():
             if f.is_file():
                 copy(f.relative_to(env))
 
+    (to / "Library/bin/spatialite.dll").write_bytes(stand_in_dll.make())
+
     for f in APP:
         (to / "app").mkdir(exist_ok=True)
         shutil.copy2(PIPELINE / f, to / "app" / f)
     (to / "godot").mkdir()
     shutil.copy2(a.godot, to / "godot/godot.exe")
     (to / "godot/._sc_").write_text("")                          # keeps Godot's settings in this folder, not in the user's
+
+    # numpy and scipy note where they were installed; that is nobody's business
+    for f in sp.glob("*/__config__.py"):
+        f = to / f.relative_to(env)
+        if f.exists():
+            s = f.read_text(encoding="utf-8")
+            for p in (str(env), env.as_posix(), str(env).replace("\\", "\\\\")):
+                s = s.replace(p, "env")
+            f.write_text(s, encoding="utf-8")
 
     # start faster, also from a folder that cannot be written to
     subprocess.run([str(to / "python.exe"), "-s", "-m", "compileall", "-q", "-j", "0", "--invalidation-mode", "unchecked-hash",
@@ -149,6 +164,10 @@ def main():
         else:
             missing.append(n)
     (to / "licences").mkdir(exist_ok=True)
+    for f in NOTICES.iterdir():
+        shutil.copy2(f, to / "licences" / f.name)
+    for f in (to / "Lib/site-packages").glob("open3d-*.dist-info/licenses/LICENSE*"):
+        shutil.copy2(f, to / "licences" / "open3d-licence.txt")
     (to / "licences/packages.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     size = sum(f.stat().st_size for f in to.rglob("*") if f.is_file())
