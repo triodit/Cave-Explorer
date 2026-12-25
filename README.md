@@ -8,7 +8,7 @@
 
 ## Download the beta
 
-**[Cave Explorer v0.5.1-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.5.1-beta)** (37 MB)
+**[Cave Explorer v0.6.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.6.0-beta)** (37 MB)
 
 Unzip it anywhere and run `CaveExplorer.exe`. The game itself is small: you download only
 the caves you want, from inside the game.
@@ -17,6 +17,9 @@ the caves you want, from inside the game.
 - A basic dedicated graphics card (integrated graphics may struggle with the big caves).
   Making maps needs a card with Vulkan.
 - Cave downloads range from 1 MB to about 815 MB (all 7 beta caves together: 1.2 GB)
+
+New in 0.6: caves can have tags. Whoever made a cave can name places in it, and you see those names in the cave and on
+the map. Caves you already have keep working. Making caves yourself? See [Make your own cave levels](#make-your-own-cave-levels).
 
 New in 0.5.1: the level gauge (pitch and roll) can be shown in any flight mode. L switches it on or off, and each
 flight mode remembers its own choice: it starts off in Upright and on in Starfighter. It also has a button in the Esc menu.
@@ -84,7 +87,7 @@ not changed or thinned, so you can carry on in CloudCompare or any other program
 your computer's memory.
 
 - **Get it:** download `cave-denoise-v1.0-win64.zip` (49 MB) from the
-  [release page](https://github.com/triodit/Cave-Explorer/releases/tag/v0.5.1-beta), unzip it, and drag your scan and
+  [release page](https://github.com/triodit/Cave-Explorer/releases/tag/v0.6.0-beta), unzip it, and drag your scan and
   trajectory onto `Drop scan here.bat`. Nothing to install. The step-by-step guide is in the zip, and
   [here](tools/cave-denoise/README.md).
 - **Good to know:** it needs the trajectory to do its best work. It has been tested on one cave so far, so always check
@@ -92,9 +95,18 @@ your computer's memory.
 
 ## Make your own cave levels
 
-The tools that turn a raw scan into a cave are in [`pipeline/`](pipeline/README.md). A full
-plain-language how-to (scanner export, processing, testing, packaging) is coming; see
-[TODO.md](TODO.md) for what is planned.
+**Cave Level Creator** is a separate, optional Windows program for people who make caves. You don't need it to play.
+Give it a laser scan, and it builds the cave. Then you fly through it, choose where players start, put tags on things
+worth seeing, and save one `.cave` file to share, with a password if you like.
+
+![Setting the start and placing tags in Cave Level Creator](docs/images/level-creator.jpg)
+
+- **Get it:** [Cave Level Creator v0.1.0-beta](https://github.com/triodit/Cave-Explorer/releases/tag/level-creator-v0.1.0-beta).
+  Unzip it and run `CaveLevelCreator.exe`. Nothing else to install.
+- **How to use it:** the [step-by-step guide](docs/level-creator.md), with build times and what it can't do yet.
+- Players need Cave Explorer 0.6.0 or newer to see tags. Older versions open the same files without them.
+
+Prefer the command line? The same tools are in [`pipeline/`](pipeline/README.md).
 
 ## Beta caves and credits
 

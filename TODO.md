@@ -15,6 +15,7 @@
 - [x] v0.4.0-beta: minimap and marks, rock texture for grey scans, flashlight first, short on-screen text
 - [x] v0.5.0-beta: compass toggle, level gauge only in Starfighter, and `cave-denoise` as a separate download
 - [x] v0.5.1-beta: level gauge on/off with L in any flight mode (starts on only in Starfighter)
+- [x] v0.6.0-beta: shows the tags a cave's maker placed, in the cave and on the map
 - [x] Push code to github.com/triodit/Cave-Explorer (MIT for code, caves keep their own licences)
 - [ ] Double-click file association for `.cave` (needs an installer; for now use "Open with")
 
@@ -35,9 +36,13 @@
 
 ## Level making
 
-- [ ] Plain-language how-to guide (scanner export, pipeline, test, package)
+- [x] Cave Level Creator v0.1.0-beta, a separate program: import a scan, build, set the start, place tags, export a `.cave` (`creator/`)
+- [x] Plain-language guide for it (`docs/level-creator.md`)
+- [ ] Guide for getting a good scan out of common scanners and apps
+- [ ] Level Creator: try it on more PCs and graphics cards, and with scans above 20M points
+- [ ] Level Creator: notice damage inside `.e57` and other formats, as it does for `.laz`
 - [ ] Offer cave processing as a service to groups (intake, turnaround, delivery)
-- [ ] One-click pipeline wrapper for non-coders
+- [x] One-click pipeline wrapper for non-coders (Cave Level Creator)
 
 ## In-game maps
 
@@ -47,7 +52,7 @@
 
 ## Game polish
 
-- [ ] Store a good start point and direction per cave (some start facing a wall)
+- [ ] Store a good start point and direction per cave (some start facing a wall; Cave Level Creator can set it now)
 - [ ] Allow real north per cave when the owner supplies it
 - [ ] Optional hole filling for scan gaps
 - [x] Qesem has no colour; the Greek caves are grey from intensity: a made-up rock texture goes on grey scans by itself (pause menu: when grey / always / never)
