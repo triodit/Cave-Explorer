@@ -49,6 +49,8 @@ func start(project: CaveProject) -> String:
 			args.append(arg)
 	DirAccess.make_dir_recursive_absolute(project.folder.path_join("build"))
 	DirAccess.remove_absolute(_status_path())
+	for v in ["PYTHONHOME", "PYTHONPATH"]:           # set by another Python on this PC, they would stop ours from starting
+		OS.unset_environment(v)
 	pid = OS.create_process(c["python"], PackedStringArray(args))
 	if pid <= 0:
 		pid = -1
