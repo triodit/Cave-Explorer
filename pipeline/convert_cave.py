@@ -132,6 +132,34 @@ def check_scan(scan: Path):
                           "It may be damaged or not completely downloaded. Export or download it again.")
 
 
+def check_laz(scan: Path):
+    """Unpack a .laz once with another reader. PDAL does not notice damage inside the file: it goes on with
+    wrong points, or crashes. This reader stops where the data makes no sense."""
+    import laspy
+    t = time.time()
+    n = 0
+    try:
+        f = laspy.open(scan)
+    except Exception as e:                      # unusual, but PDAL may be able to read it
+        print(f"not checked for damage: {e}", flush=True)
+        return
+    with f:
+        want = f.header.point_count
+        try:
+            for part in f.chunk_iterator(1_000_000):
+                n += len(part)
+        except Exception as e:
+            if "support" in str(e).lower():     # a kind of .laz this reader does not know
+                print(f"not checked for damage: {e}", flush=True)
+                return
+            print(f"unpacking stopped after {n:,} of {want:,} points: {e}", flush=True)
+            n = -1
+    if n != want:
+        raise Problem("The scan file is damaged: not all of its points can be read.",
+                      "Copy or download it again, or export it again from the program it came from.")
+    print(f"unpacked without damage: {n:,} points ({time.time() - t:.0f} s)", flush=True)
+
+
 def marker(scan: Path, a) -> dict:
     """What the cleaned copy was made from. It is only used again for the same scan and settings."""
     s = scan.stat()
@@ -183,6 +211,8 @@ def convert(a, project: Path, build: Path, status: Status):
         a.reuse_master = read_mark(done_mark) == want and (project / "master" / "cave.copc.laz").exists()
         if not a.reuse_master:
             done_mark.unlink(missing_ok=True)
+            if a.scan.suffix.lower() == ".laz":
+                check_laz(a.scan)
         # formats that need converting first are converted inside the project, never beside the user's file
         raw = a.scan
         if raw.suffix.lower() not in pc.POINT_FORMATS:
