@@ -8,7 +8,7 @@
 
 ## Download the beta
 
-**[Cave Explorer v0.6.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.6.0-beta)** (37 MB)
+**[Cave Explorer v0.7.0-beta for Windows](https://github.com/triodit/Cave-Explorer/releases/tag/v0.7.0-beta)** (37 MB)
 
 Unzip it anywhere and run `CaveExplorer.exe`. The game itself is small: you download only
 the caves you want, from inside the game.
@@ -17,6 +17,9 @@ the caves you want, from inside the game.
 - A basic dedicated graphics card (integrated graphics may struggle with the big caves).
   Making maps needs a card with Vulkan.
 - Cave downloads range from 1 MB to about 815 MB (all 7 beta caves together: 1.2 GB)
+
+New in 0.7: if you have a [CaveLedger](https://caveledger.org) account, you can sign in and download the private caves
+shared with you. See [Private caves from CaveLedger](#private-caves-from-caveledger). Without an account nothing changes.
 
 New in 0.6: caves can have tags. Whoever made a cave can name places in it, and you see those names in the cave and on
 the map. Caves you already have keep working. Making caves yourself? See [Make your own cave levels](#make-your-own-cave-levels).
@@ -59,6 +62,24 @@ This is a beta. Expect rough edges, and please tell us what you find (see "Get i
   the file onto the window, or drop it in `Documents\Cave Explorer\caves`.
 - **Play offline**: once a cave is on your PC it needs no internet. Caves opened from files
   are never uploaded or reported anywhere.
+
+## Private caves from CaveLedger
+
+[CaveLedger](https://caveledger.org) is a members' library where cavers share caves with the people they choose.
+
+1. Click **Sign in to CaveLedger**. Your browser opens; sign in there and click Approve.
+2. Go back to the game. The caves shared with you are in the list, marked CaveLedger.
+3. Click **Download**. If the connection drops, the download carries on by itself.
+   You can also close the game: sign in again later and click **Continue download**. Big caves can take an hour or more.
+
+Good to know:
+
+- The game never sees your password. It can only list and download caves, and only the ones your account may open.
+- You sign in again each time you start the game.
+- Signing out throws unfinished downloads away. Closing the game keeps them for two weeks.
+- A cave you downloaded stays on your computer and works offline, also after you sign out or lose access to it.
+  Anyone who uses your Windows account can open it. When you sign out you can delete these caves in one click.
+- Accounts are by invitation: [ask here](https://lylewashington.com/help/?topic=caving).
 
 ## For caving groups
 
@@ -163,6 +184,8 @@ credits and licence are also on its menu card and in `CREDITS.txt` inside its `.
   3 detail levels, colour, thumbnail. `package_cave.py` makes `.cave` files (optionally
   password protected) and `make_catalog.py` writes the cave list the game downloads.
   See [pipeline/README.md](pipeline/README.md).
+- CaveLedger sign-in: `game/scripts/cave_ledger.gd`, the interface in [docs/caveledger-api.md](docs/caveledger-api.md),
+  and a stand-in server for tests in `tools/caveledger-mock/`.
 - `creator/`: Cave Level Creator, a separate program for people who make caves: import a scan, set the start,
   place tags, export a `.cave`. It is not part of the game. See [creator/README.md](creator/README.md).
 - `tools/cave-denoise/`: the scan cleaning tool (Python with laspy, NumPy and SciPy). `build.ps1` makes the Windows zip.

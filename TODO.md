@@ -31,6 +31,10 @@
 - [ ] Trim or hide areas such as entrances on request
 - [x] Game reads a list of catalog sources (setting `cave_explorer/catalog_urls` + `user://catalog_sources.txt`)
 - [ ] Private catalogs per group (hosting and access, e.g. private repo release assets or a group drive)
+- [x] CaveLedger sign-in, private cave list and resumable downloads, tested against the mock server (`tools/caveledger-mock`)
+- [x] CaveLedger: 22 of 22 checks on Windows against its test site, through Cloudflare
+- [x] CaveLedger: sign-in, downloads and deleting checked on Windows on the live site
+- [ ] CaveLedger later: thumbnails, stay signed in (needs Windows protected storage)
 - [ ] Get the scan owner's written permission before anything goes public
 - [ ] Record per cave: owner, contact, licence or permission, what may be shared
 

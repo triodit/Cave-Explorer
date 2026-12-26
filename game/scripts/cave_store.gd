@@ -19,6 +19,12 @@ const USER_CAVES := "user://caves"
 const DOWNLOADS := "user://downloads"
 const THUMBS := "user://thumbs"
 const CATALOG_CACHE := "user://catalogs"   # last copy of each list, for offline use
+## Caves from CaveLedger are filed under this plus their package id. The dot cannot occur in the id
+## inside a .cave file, so a private cave and a cave with any other origin never overwrite each other.
+const PART_DAYS := 14                      # an unfinished CaveLedger download is kept this long
+const LEDGER_KEY := "ledger."
+const DELETING := "deleting.txt"             # in a cave's folder: the player deleted it, whatever is still there has to go
+const DELETE_AGAIN_MS := 500
 const EXTRA_SOURCES := "user://catalog_sources.txt"
 
 ## Catalog entries (Dictionaries, see make_catalog.py).
@@ -27,7 +33,13 @@ var catalog: Array = []
 var catalog_status := "none"
 var catalog_error := ""
 
+## The CaveLedger connection (cave_ledger.gd), or null where it is not used.
+var ledger: Node
+
 var _jobs := {}          # id -> Dictionary describing a download in progress
+var _partials := {}      # CaveLedger downloads that are not finished: id -> sha256 of the whole file
+var _deleting := {}      # deleted caves with files still in use: id -> when that began (ms)
+var _delete_again := 0   # when to try those again (ms)
 var _thumbs := {}        # id -> Texture2D
 var _thumb_requests := {}
 
@@ -36,6 +48,7 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(USER_CAVES)
 	DirAccess.make_dir_recursive_absolute(DOWNLOADS)
 	DirAccess.make_dir_recursive_absolute(THUMBS)
+	_find_partials()
 	_clean_leftovers()
 	_load_saved_catalog()
 
@@ -172,7 +185,7 @@ func _load_saved_catalog() -> void:
 
 
 func catalog_entry(id: String) -> Dictionary:
-	for c in catalog:
+	for c in catalog + (ledger.entries if ledger else []):
 		if c.get("id", "") == id:
 			return c
 	return {}
@@ -190,7 +203,7 @@ func caves() -> Array:
 		c = c.duplicate()
 		c["state"] = "local"
 		out[c["id"]] = c
-	for c in catalog:
+	for c in catalog + (ledger.entries if ledger else []):
 		var id: String = c["id"]
 		if out.has(id):
 			continue
@@ -198,16 +211,20 @@ func caves() -> Array:
 		var installed := installed_info(id)
 		if not installed.is_empty():
 			e["installed_version"] = int(installed.get("version", 1))
+		if is_ledger(id) and _partials.get(id, "") == e["sha256"]:
+			e["partial"] = CaveLedger.size_of(_part_path(id))
 		out[id] = e
 	# Downloaded caves that are no longer (or not yet) in the list.
 	var dir := DirAccess.open(USER_CAVES)
 	if dir:
 		for id in dir.get_directories():
-			if out.has(id) or not _safe_id(id):
+			if out.has(id) or not _safe_key(id):
 				continue
 			var info := installed_info(id)
 			if not info.is_empty():
 				info["installed_version"] = int(info.get("version", 1))
+				if is_ledger(id) and ledger and ledger.listed:
+					info["unlisted"] = true
 				out[id] = info
 	for id in out:
 		var e: Dictionary = out[id]
@@ -229,6 +246,8 @@ func caves() -> Array:
 ## The installed cave.json (with "folder" set), or {} if not downloaded.
 func installed_info(id: String) -> Dictionary:
 	var folder := USER_CAVES.path_join(id)
+	if FileAccess.file_exists(folder.path_join(DELETING)):
+		return {}
 	var path := folder.path_join("cave.json")
 	if not FileAccess.file_exists(path):
 		path = folder.path_join("locked.json")
@@ -239,6 +258,13 @@ func installed_info(id: String) -> Dictionary:
 		return {}
 	data["id"] = id
 	data["folder"] = ProjectSettings.globalize_path(folder)
+	if is_ledger(id):      # CaveLedger's own title and revision, not what the file says about itself
+		var o := _origin(id)
+		data["source"] = "ledger"
+		data["version"] = int(o.get("revision", 1))
+		for k in ["name", "variant"]:
+			if str(o.get(k, "")) != "":
+				data[k] = o[k]
 	return data
 
 
@@ -311,6 +337,9 @@ func download(id: String) -> void:
 	var entry := catalog_entry(id)
 	if entry.is_empty() or _jobs.has(id):
 		return
+	if is_ledger(id):
+		_download_ledger(id, entry)
+		return
 	var url: String = entry.get("download_url", "")
 	if not url.begins_with("http"):
 		_fail(id, "no download address")
@@ -341,6 +370,14 @@ func cancel(id: String) -> void:
 		return
 	var j: Dictionary = _jobs[id]
 	j["cancel"] = true
+	if j["state"] == "failed":
+		DirAccess.remove_absolute(_part_path(id))
+	if j["state"] == "queued":
+		_forget_partial(id)
+		_jobs.erase(id)
+		return
+	if j["state"] == "downloading" and is_ledger(id):
+		return                  # its worker thread sees "cancel", stops and tidies up
 	if j["state"] == "downloading":
 		var http: HTTPRequest = j["http"]
 		http.cancel_request()
@@ -352,19 +389,213 @@ func cancel(id: String) -> void:
 	# verifying / installing: the worker thread sees "cancel" and stops.
 
 
+## Try a failed download again. What a CaveLedger download already has is kept.
+func retry(id: String) -> void:
+	if job(id).get("state", "") == "failed":
+		_jobs.erase(id)
+		download(id)
+
+
+## CaveLedger caves are not filled in from the public list: they need the sign-in, and carry on after a
+## dropped connection and after the game was closed. One at a time: the others wait their turn. The old copy
+## of a cave stays until the new one has passed its check.
+func _download_ledger(id: String, entry: Dictionary) -> void:
+	if entry["unsupported"] != "":
+		return
+	var part := _part_path(id)
+	if _partials.get(id, "") != entry["sha256"]:      # left from another revision
+		DirAccess.remove_absolute(part)
+	_remember_partial(id, entry["sha256"])
+	_jobs[id] = {
+		"state": "queued", "http": null, "part": part, "done": CaveLedger.size_of(part), "total": entry["size_bytes"],
+		"sha256": entry["sha256"], "version": entry["version"], "error": "", "note": "", "cancel": false,
+		"embedded_id": entry["embedded_id"],
+		"origin": {"source": "ledger", "package_id": entry["package_id"], "revision": entry["version"],
+			"name": entry["name"], "variant": entry["variant"]},
+		"entry": entry,
+	}
+
+
+func _start_next_ledger() -> void:
+	var next := ""
+	for id in _jobs:
+		if is_ledger(id) and _jobs[id]["state"] == "downloading":
+			return
+		if next == "" and is_ledger(id) and _jobs[id]["state"] == "queued":
+			next = id
+	if next == "":
+		return
+	if ledger.state != "in":
+		_fail(next, CaveLedger.ENDED)
+		return
+	var j: Dictionary = _jobs[next]
+	j["state"] = "downloading"
+	var t := Thread.new()
+	j["thread"] = t
+	var word: String = ledger.token()
+	t.start(func():
+		var r: Dictionary = ledger.fetch(j["entry"], j["part"], j, word)
+		_on_ledger_done.call_deferred(next, r))
+
+
+func _on_ledger_done(id: String, r: Dictionary) -> void:
+	if not _jobs.has(id):
+		return
+	var j: Dictionary = _jobs[id]
+	(j["thread"] as Thread).wait_to_finish()
+	if j["cancel"]:
+		_forget_partial(id)
+		_jobs.erase(id)
+		if j.has("delete"):
+			delete_download(id)
+		return
+	if r["code"] != 200:
+		_fail(id, r["error"] if r["code"] == -1 else ledger._problem(r["code"], r["json"]))
+		return
+	j["state"] = "verifying"
+	j["done"] = 0
+	var t := Thread.new()
+	j["thread"] = t
+	t.start(_install_worker.bind(id, j))
+
+
+## Throw away what is there of an unfinished download.
+func _forget_partial(id: String) -> void:
+	_partials.erase(id)
+	DirAccess.remove_absolute(_part_path(id))
+	DirAccess.remove_absolute(_part_path(id) + ".json")
+
+
+func discard_partial(id: String) -> void:
+	if not _jobs.has(id):
+		_forget_partial(id)
+
+
+## Which file a half download belongs to, so that it can carry on when the game is opened again.
+## It takes a sign-in and the server's permission to get the rest.
+func _remember_partial(id: String, sha: String) -> void:
+	_partials[id] = sha
+	var f := FileAccess.open(_part_path(id) + ".json", FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"sha256": sha}))
+
+
+func _find_partials() -> void:
+	for f in DirAccess.get_files_at(DOWNLOADS):
+		var id := f.trim_suffix(".cave.part")
+		if id == f or not is_ledger(id) or not _safe_key(id):
+			continue
+		var path := _part_path(id)
+		var about = JSON.parse_string(FileAccess.get_file_as_string(path + ".json")) if FileAccess.file_exists(path + ".json") else null
+		if about is Dictionary and Time.get_unix_time_from_system() - FileAccess.get_modified_time(path) < PART_DAYS * 86400:
+			_partials[id] = str(about.get("sha256", ""))
+
+
+func has_partials() -> bool:
+	return not _partials.is_empty()
+
+
+static func _part_path(id: String) -> String:
+	return DOWNLOADS.path_join("%s.cave.part" % id)
+
+
+static func is_ledger(id: String) -> bool:
+	return id.begins_with(LEDGER_KEY)
+
+
+## After signing out: stop CaveLedger downloads and throw away what was only half there.
+func stop_ledger_downloads() -> void:
+	for id in _jobs.keys():
+		if is_ledger(id):
+			cancel(id)
+	for id in _partials.keys():
+		if not _jobs.has(id):
+			_forget_partial(id)
+
+
+## The caves on this computer that came from CaveLedger.
+func ledger_caves() -> PackedStringArray:
+	var out := PackedStringArray()
+	for id in DirAccess.get_directories_at(USER_CAVES):
+		if is_ledger(id) and _safe_key(id):
+			out.append(id)
+	return out
+
+
+## The game is closing: stop CaveLedger downloads before the threads' world goes away. What they have stays.
+func _exit_tree() -> void:
+	for id in _jobs:
+		if is_ledger(id):
+			_jobs[id]["cancel"] = true
+	for id in _jobs:
+		if is_ledger(id) and _jobs[id].get("thread") and _jobs[id]["thread"].is_started():
+			_jobs[id]["thread"].wait_to_finish()
+			if _jobs[id].has("delete"):
+				_delete_folder(id)
+
+
 ## Remove a downloaded cave from this computer.
 func delete_download(id: String) -> void:
-	if not _safe_id(id) or _jobs.has(id) and _jobs[id]["state"] != "failed":
+	if not _safe_key(id) or _jobs.has(id) and _jobs[id]["state"] != "failed":
 		return
 	_jobs.erase(id)
-	_remove_tree(USER_CAVES.path_join(id))
+	_delete_folder(id)
 	_thumbs.erase(id)
 
 
+## After signing out, when the player wants that: nothing from CaveLedger stays on this computer.
+func delete_ledger_caves() -> void:
+	stop_ledger_downloads()
+	for id in _jobs:
+		if is_ledger(id):
+			_jobs[id]["delete"] = true      # its thread is still stopping: delete when it has
+	for id in ledger_caves():
+		delete_download(id)
+
+
+## Windows does not delete a file that is open, and a cave that was just on screen, or a virus scanner, can still
+## hold one. The mark stays until everything is gone: until then the cave is not listed, and deleting is tried
+## again, also when the game starts the next time.
+func _delete_folder(id: String) -> void:
+	var path := USER_CAVES.path_join(id)
+	if not DirAccess.dir_exists_absolute(path):
+		return
+	_mark_deleting(path)
+	if not _remove_tree(path) and not _deleting.has(id):
+		_deleting[id] = Time.get_ticks_msec()
+
+
+static func _mark_deleting(path: String) -> void:
+	var f := FileAccess.open(path.path_join(DELETING), FileAccess.WRITE)
+	if f:
+		f.store_string("This cave was deleted. Cave Explorer removes the rest of this folder.")
+
+
+func _delete_rest() -> void:
+	if _deleting.is_empty() or Time.get_ticks_msec() < _delete_again:
+		return
+	_delete_again = Time.get_ticks_msec() + DELETE_AGAIN_MS
+	for id in _deleting.keys():
+		if _jobs.has(id):
+			continue                 # being downloaded again: that replaces the folder
+		var path := USER_CAVES.path_join(id)
+		# without the mark it is a new copy, downloaded since
+		if not FileAccess.file_exists(path.path_join(DELETING)) or _remove_tree(path):
+			_deleting.erase(id)
+
+
+## How many deleted caves are still partly on this computer because something keeps their files open.
+func stuck_deletes() -> int:
+	return _deleting.values().filter(func(t): return Time.get_ticks_msec() - t > 3000).size()
+
+
 func _process(_delta: float) -> void:
+	_delete_rest()
+	if ledger:
+		_start_next_ledger()
 	for id in _jobs:
 		var j: Dictionary = _jobs[id]
-		if j["state"] == "downloading":
+		if j["state"] == "downloading" and j["http"]:
 			var http: HTTPRequest = j["http"]
 			j["done"] = http.get_downloaded_bytes()
 			if http.get_body_size() > 0:
@@ -394,7 +625,8 @@ func _install_worker(id: String, j: Dictionary) -> void:
 	var err := _verify(part, j)
 	if err == "":
 		j["state"] = "installing"
-		var r := _unpack(part, j, id)
+		var inside: String = j.get("embedded_id", id)
+		var r := _import_locked(part, j, inside, id) if CaveCrypto.is_locked_file(part) else _unpack(part, j, inside, id)
 		err = r[0]
 	DirAccess.remove_absolute(part)
 	call_deferred("_on_install_done", id, err)
@@ -424,7 +656,8 @@ const ALLOWED_EXT := ["json", "glb", "bin", "png", "jpg", "txt", "md", "pdf", "h
 
 ## Check a .cave pack and unpack it into user://caves/<id>. Returns [error, id];
 ## error is "" when it worked. expected_id: the id the catalog promised ("" for files).
-func _unpack(pack: String, j: Dictionary, expected_id := "") -> Array:
+## file_as: the folder name, when it is not the id inside the pack.
+func _unpack(pack: String, j: Dictionary, expected_id := "", file_as := "") -> Array:
 	var zip := ZIPReader.new()
 	if zip.open(pack) != OK:
 		return ["this is not a cave file (it could not be opened as a .cave / zip)", ""]
@@ -453,6 +686,8 @@ func _unpack(pack: String, j: Dictionary, expected_id := "") -> Array:
 	if expected_id != "" and id != expected_id:
 		zip.close()
 		return ["downloaded file is a different cave (%s)" % id, id]
+	if file_as != "":
+		id = file_as
 	var model := str(meta.get("model", "game/cave.glb"))
 	var tiled := str(meta.get("format", "")) == "tiles-v1"
 	if tiled and not ("game/tiles.json" in files and "game/tiles.bin" in files):
@@ -494,11 +729,18 @@ func _unpack(pack: String, j: Dictionary, expected_id := "") -> Array:
 		out.close()
 		j["done"] += 1
 	zip.close()
-	var final := USER_CAVES.path_join(id)
-	_remove_tree(final)
+	_save_origin(staging, j)
+	return [_move_into_place(staging, USER_CAVES.path_join(id)), id]
+
+
+static func _move_into_place(staging: String, final: String) -> String:
+	if not _remove_tree(final):
+		_mark_deleting(final)      # what is left of the old copy is of no use any more
+		_remove_tree(staging)
+		return "the old copy is still in use. Close other copies of the game and try again"
 	if DirAccess.rename_absolute(staging, final) != OK:
-		return ["could not move the cave into place", id]
-	return ["", id]
+		return "could not move the cave into place"
+	return ""
 
 
 # ---------------------------------------------------------------- local .cave files
@@ -574,13 +816,17 @@ func _on_import_done(path: String, err: String, id: String) -> void:
 
 ## Password-protected .cave: keep it encrypted. Copy it to user://caves/<id>/cave.locked
 ## and save only its public header (name, credit, optional thumbnail) in the clear.
-func _import_locked(path: String, j: Dictionary) -> Array:
+func _import_locked(path: String, j: Dictionary, expected_id := "", file_as := "") -> Array:
 	var pub := CaveCrypto.read_public(path)
 	if pub.is_empty():
 		return ["this password-protected cave file is damaged", ""]
 	var id := str(pub.get("id", ""))
 	if not _safe_id(id):
 		return ["this cave file has no valid id", ""]
+	if expected_id != "" and id != expected_id:
+		return ["downloaded file is a different cave (%s)" % id, id]
+	if file_as != "":
+		id = file_as
 	var staging := USER_CAVES.path_join(".%s.new" % id)
 	_remove_tree(staging)
 	DirAccess.make_dir_recursive_absolute(staging)
@@ -601,11 +847,8 @@ func _import_locked(path: String, j: Dictionary) -> Array:
 	var f := FileAccess.open(staging.path_join("locked.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(pub, "  "))
 	f.close()
-	var final := USER_CAVES.path_join(id)
-	_remove_tree(final)
-	if DirAccess.rename_absolute(staging, final) != OK:
-		return ["could not move the cave into place", id]
-	return ["", id]
+	_save_origin(staging, j)
+	return [_move_into_place(staging, USER_CAVES.path_join(id)), id]
 
 
 # ---------------------------------------------------------------- unlocking
@@ -708,6 +951,15 @@ func _imported_files() -> Dictionary:
 	return out
 
 
+## Saved with the new copy, before it takes the old one's place.
+static func _save_origin(folder: String, j: Dictionary) -> void:
+	if not j.has("origin"):
+		return
+	var f := FileAccess.open(folder.path_join("origin.json"), FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(j["origin"]))
+
+
 func _origin(id: String) -> Dictionary:
 	var p := USER_CAVES.path_join(id).path_join("origin.json")
 	if not FileAccess.file_exists(p):
@@ -722,11 +974,16 @@ func _on_install_done(id: String, err: String) -> void:
 	var j: Dictionary = _jobs[id]
 	(j["thread"] as Thread).wait_to_finish()
 	_thumbs.erase(id)
-	if err == "":
+	if is_ledger(id):
+		_forget_partial(id)
+	if err == "" and not is_ledger(id):
 		var f := FileAccess.open(USER_CAVES.path_join(id).path_join("origin.json"), FileAccess.WRITE)
 		if f:
 			f.store_string(JSON.stringify({"source": "catalog", "catalog": catalog_entry(id).get("catalog", "")}))
-	if err == "" or err == "cancelled":
+	if j.has("delete"):
+		_jobs.erase(id)
+		delete_download(id)
+	elif err == "" or err == "cancelled":
 		_jobs.erase(id)
 	else:
 		_fail(id, err)
@@ -751,13 +1008,18 @@ func _clean_leftovers() -> void:
 	var d := DirAccess.open(DOWNLOADS)
 	if d:
 		for f in d.get_files():
-			if f.ends_with(".part"):
+			if not _partials.has(f.trim_suffix(".json").trim_suffix(".cave.part")):
 				d.remove(f)
 	d = DirAccess.open(USER_CAVES)
 	if d:
+		d.include_hidden = true
 		for sub in d.get_directories():
+			var path := USER_CAVES.path_join(sub)
 			if sub.begins_with("."):
-				_remove_tree(USER_CAVES.path_join(sub))
+				_remove_tree(path)
+			elif _safe_key(sub) and (d.file_exists(sub.path_join(DELETING)) or is_ledger(sub)
+					and not d.file_exists(sub.path_join("cave.json")) and not d.file_exists(sub.path_join("locked.json"))):
+				_delete_folder(sub)
 
 
 static func _safe_id(id: String) -> bool:
@@ -769,6 +1031,11 @@ static func _safe_id(id: String) -> bool:
 	return true
 
 
+## A folder name this game makes: a cave's id, or a CaveLedger package id with its prefix.
+static func _safe_key(key: String) -> bool:
+	return _safe_id(key.trim_prefix(LEDGER_KEY))
+
+
 static func _safe_zip_path(name: String) -> bool:
 	if name.begins_with("/") or name.begins_with("\\") or name.contains(":") or name.contains("\\"):
 		return false
@@ -778,18 +1045,27 @@ static func _safe_zip_path(name: String) -> bool:
 	return true
 
 
-## Delete a folder and everything in it (only ever used inside user://).
-static func _remove_tree(path: String) -> void:
-	if not path.begins_with("user://") or not DirAccess.dir_exists_absolute(path):
-		return
+## Delete a folder and everything in it (only ever used inside user://). False when something is still there.
+static func _remove_tree(path: String) -> bool:
+	if not path.begins_with("user://"):
+		return false
+	if not DirAccess.dir_exists_absolute(path):
+		return true
 	var d := DirAccess.open(path)
 	if d == null:
-		return
+		return false
+	d.include_hidden = true
+	var all_gone := true
 	for f in d.get_files():
-		d.remove(f)
+		if f != DELETING:
+			all_gone = d.remove(f) == OK and all_gone
 	for sub in d.get_directories():
-		_remove_tree(path.path_join(sub))
-	DirAccess.remove_absolute(path)
+		all_gone = _remove_tree(path.path_join(sub)) and all_gone
+	if not all_gone:
+		return false
+	if d.file_exists(DELETING):          # last, so that an unfinished delete can be told from a cave
+		d.remove(DELETING)
+	return DirAccess.remove_absolute(path) == OK
 
 
 static func _result_text(result: int) -> String:

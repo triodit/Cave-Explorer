@@ -20,6 +20,9 @@ extends Node
 ##   --test-minimap=ID:FOLDER     minimap and marks (B, Shift+B, N, M) with real key presses; saves pictures
 ##   --rock=auto|on|off           rock texture for this run only (the pause menu setting is not changed)
 ##   --play=ID                    open cave ID straight away and play it (no menu)
+##   --ledger-session             guided test of a CaveLedger test site (tests/ledger_session.gd; not in releases)
+##   --ledger-live                the short check of the live CaveLedger site (same file; not in releases)
+##   --ledger-delete              only its last step, sign out and delete (same file; not in releases)
 ##   --test-run=ID:FOLDER         open cave ID, try both flight modes and both lighting modes,
 ##                                save screenshots and print frame rates, then quit
 
@@ -28,18 +31,28 @@ const CaveViewScript := preload("res://scripts/cave_view.gd")
 
 var current: Node
 var store: CaveStore
+var ledger: CaveLedger
 
 
 func _ready() -> void:
 	store = CaveStore.new()
 	store.name = "CaveStore"
 	add_child(store)
+	ledger = CaveLedger.new()
+	ledger.name = "CaveLedger"
+	add_child(ledger)
+	store.ledger = ledger
 	for arg in OS.get_cmdline_args():
 		if arg.get_extension().to_lower() == "cave" and not arg.begins_with("--"):
 			_show_menu()
 			_open_and_play(arg)
 			return
 	for arg in OS.get_cmdline_user_args():
+		if arg in ["--ledger-session", "--ledger-live", "--ledger-delete"] and ResourceLoader.exists("res://tests/ledger_session.gd"):     # test builds only
+			var guide: Node = load("res://tests/ledger_session.gd").new()
+			guide.main = self
+			add_child(guide)
+			return
 		if arg.begins_with("--test-unlock="):
 			_test_unlock(arg.trim_prefix("--test-unlock="))
 			return
@@ -137,6 +150,7 @@ func _show_menu() -> void:
 	var menu := Control.new()
 	menu.set_script(MenuScript)
 	menu.store = store
+	menu.ledger = ledger
 	menu.cave_chosen.connect(_open_cave)
 	current = menu
 	add_child(menu)
