@@ -126,6 +126,12 @@ size). `package_cave.py --tiles` packs those when present, then
 
 packs the tile format into dist\caves-tiles\ (kept apart from the published packs).
 
+A pack can be any size. It is an ordinary ZIP (ZIP64 above 4 GB) with tiles.bin stored in one uncompressed
+piece, and the game (`game/scripts/cave_zip.gd`) copies it out a few megabytes at a time, so unpacking takes
+little memory. Packs above 2 GB need Cave Explorer 0.8 or newer: older versions refuse them, or show an empty
+cave. Unpacking needs as much free disk space again as the pack. With `--password` the limit is 2 GB, because
+the game keeps a protected cave in memory.
+
 ## Base maps for cavers: make_map.py
 
 Makes clean, true-scale base maps from a processed cave, meant to be finished by hand

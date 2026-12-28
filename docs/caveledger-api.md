@@ -85,6 +85,7 @@ User-Agent: CaveExplorer/<version>
 - An account with nothing shared gets `"packages": []` and status 200.
 - Send the whole list in one response, and never shorten it silently. Paging has to be agreed before lists get large.
 - `variant` is optional: a short label that tells several packages of one cave apart, such as "Small" or "High quality".
+- `size_bytes` can be more than 2,000,000,000 (see section 9). Send it as a whole number.
 - `cave_id` stays the same for all packages of one cave. `access_expires_at` and thumbnails are left out of v1.
 
 ## 5 Download: `GET /api/v1/packages/{package_id}/download`
@@ -115,6 +116,8 @@ Content-Length: 525411
 - If `revision` is no longer current, return 409 `revision_changed`. The app then reloads the list.
 - Send the file as it is, with no gzip or other changes on the way.
 - Allow slow downloads. 1 GB at 10 Mbit/s takes about 14 minutes, so script time limits must not cut it off. Have the web server send the file rather than loading it into memory.
+- A 10 GB package takes about 45 minutes at 4 MB/s, and more on slow lines. Every offset must work, also above 4 GB. If the
+  connection drops, the app carries on by itself with a `Range` request.
 - One download at a time per account. Answer a second one with 429 `rate_limited` and `Retry-After` in seconds. The app
   waits and tries again for up to ten minutes, so a resume right after a dropped connection gets through once the
   server has let go of the old one. The app itself also starts only one download at a time.
@@ -158,3 +161,14 @@ Do this once per file and store the results:
 4. For a password-protected file, the header after `CAVE` is: 1 byte version, 1 byte flags, 4 bytes header length (little-endian), then that many bytes of readable JSON with `id`, `name`, `credit` and `license`. The app rejects a header above 16,000,000 bytes.
 5. Let the uploader correct the title, credit and licence in the listing. Treat all text from the file as untrusted.
 6. On replacement, publish the new file and its `revision`, size and checksum together.
+
+## 9 Size limits
+| Kind of `.cave` | Cave Explorer 0.7 | 0.8 and newer |
+|---|---|---|
+| Not password protected | 2,000,000,000 bytes | 100,000,000,000 bytes |
+| Password protected (`locked-v1`) | 1,000,000,000 bytes | 1,000,000,000 bytes |
+
+- The app lists a package above its limit as "Too big for this version of Cave Explorer" and offers no download. Bigger
+  packages can therefore be published without harm to people on 0.7, and nothing in the list needs to change for them.
+- A big `.cave` is the same format as a small one: one ordinary ZIP. Above 4 GB it uses ZIP64, which Python's `zipfile` reads.
+  `cave.json` is the first file in it. Nothing has to be split.

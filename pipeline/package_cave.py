@@ -16,6 +16,9 @@ tile_cave.py) into dist\\caves-tiles\\.
 It uses game\\tiles.gpu.json + tiles.gpu.bin (GPU-ready textures, made by tiles_to_gpu.gd)
 when present, packed under the usual names.
 
+A pack can be any size: tiles.bin goes in as one uncompressed piece, which the game copies out block by
+block. Above 2 GB it takes Cave Explorer 0.8 or newer to open. With --password the limit is 2 GB.
+
 Never includes raw\\ or master\\ data. The version comes from "version" in
 cave.json (default 1); bump it when you rebuild a cave so players get "Update available".
 """
@@ -37,6 +40,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT_CAVES_ROOT = Path(__file__).resolve().parents[2] / "caves"   # the caves folder next to the repo folder
 DEFAULT_DIST = HERE.parent / "dist"
+# The game decrypts a protected pack in memory, all at once. Packs without a password have no such limit.
+MAX_LOCKED_BYTES = 2_000_000_000
 LICENCE_HINTS = ("licen", "license", "copying", "readme")
 
 
@@ -178,6 +183,10 @@ def _package_locked(cave_dir, meta, parts, thumb, out_path, password, public_thu
     t0 = time.time()
     cid = meta["id"]
     version = int(meta.get("version", 1))
+    total = sum(f.stat().st_size for _, f in parts)
+    if total > MAX_LOCKED_BYTES:
+        raise SystemExit(f"{cid}: {total / 1e9:.1f} GB is too big for a password. The game keeps a protected cave in "
+                         f"memory, so the limit is {MAX_LOCKED_BYTES / 1e9:.0f} GB. Pack it without --password.")
     files = [("cave.json", json.dumps(dict(meta, version=version), indent=2, ensure_ascii=False).encode("utf-8")),
              *[(arc, f.read_bytes()) for arc, f in parts],
              ("CREDITS.txt", _credits_text(cave_dir, meta).encode("utf-8"))]

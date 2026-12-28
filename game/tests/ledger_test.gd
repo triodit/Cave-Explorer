@@ -289,7 +289,9 @@ func _run() -> void:
 	await mock("extra=" + JSON.stringify([
 		{"package_id": "../evil"}, "text", {"package_id": "p-other", "title": "again"},
 		{"package_id": "p-new", "embedded_id": "x", "title": "From the future", "revision": 1, "size_bytes": 5, "sha256": "a".repeat(64), "pack_format": "tiles-v9"},
-		{"package_id": "p-huge", "embedded_id": "x", "title": "Huge", "revision": 1, "size_bytes": 2000000001, "sha256": "a".repeat(64), "pack_format": "tiles-v1", "license": null},
+		{"package_id": "p-huge", "embedded_id": "x", "title": "Huge", "revision": 1, "size_bytes": 100000000001, "sha256": "a".repeat(64), "pack_format": "tiles-v1", "license": null},
+		{"package_id": "p-large", "embedded_id": "x", "title": "Large", "revision": 1, "size_bytes": 7800000000, "sha256": "a".repeat(64), "pack_format": "tiles-v1"},
+		{"package_id": "p-large-locked", "embedded_id": "x", "title": "Large locked", "revision": 1, "size_bytes": 1000000001, "sha256": "a".repeat(64), "pack_format": "locked-v1"},
 	]).uri_encode())
 	ledger.refresh()
 	await until(func(): return ledger.skipped > 0)
@@ -297,6 +299,7 @@ func _run() -> void:
 	check("a missing licence reads as private", store.catalog_entry("ledger.p-huge").get("license") == "Private, do not redistribute")
 	check("unknown formats and too big files cannot be downloaded", store.catalog_entry("ledger.p-new")["unsupported"] != "" and store.catalog_entry("ledger.p-huge")["unsupported"] != "")
 	store.download("ledger.p-new")
+	check("above 2 GB is fine, except with a password", store.catalog_entry("ledger.p-large")["unsupported"] == "" and store.catalog_entry("ledger.p-large-locked")["unsupported"] != "")
 	check("... also not by force", store.job("ledger.p-new").is_empty())
 	await picture("5_odd_entries")
 	await mock("extra=[]")

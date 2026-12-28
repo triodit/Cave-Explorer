@@ -346,6 +346,10 @@ func download(id: String) -> void:
 		return
 	var part := DOWNLOADS.path_join("%s.cave.part" % id)
 	DirAccess.remove_absolute(part)
+	var room := _room_for(int(entry.get("size_bytes", 0)) * 2)
+	if room != "":
+		_fail(id, room)
+		return
 	var http := HTTPRequest.new()
 	http.download_file = part
 	http.use_threads = true
@@ -405,6 +409,10 @@ func _download_ledger(id: String, entry: Dictionary) -> void:
 	var part := _part_path(id)
 	if _partials.get(id, "") != entry["sha256"]:      # left from another revision
 		DirAccess.remove_absolute(part)
+	var room := _room_for(entry["size_bytes"] * 2 - CaveLedger.size_of(part))      # the file, and the unpacked copy
+	if room != "":
+		_fail(id, room)
+		return
 	_remember_partial(id, entry["sha256"])
 	_jobs[id] = {
 		"state": "queued", "http": null, "part": part, "done": CaveLedger.size_of(part), "total": entry["size_bytes"],
@@ -628,7 +636,8 @@ func _install_worker(id: String, j: Dictionary) -> void:
 		var inside: String = j.get("embedded_id", id)
 		var r := _import_locked(part, j, inside, id) if CaveCrypto.is_locked_file(part) else _unpack(part, j, inside, id)
 		err = r[0]
-	DirAccess.remove_absolute(part)
+	if not (j.get("keep", false) and is_ledger(id)):
+		DirAccess.remove_absolute(part)
 	call_deferred("_on_install_done", id, err)
 
 
@@ -651,17 +660,17 @@ func _verify(part: String, j: Dictionary) -> String:
 
 
 const MAX_FILES := 5000
-const MAX_FILE_BYTES := 4_000_000_000
+const SPARE_BYTES := 500_000_000        # never fill the disk to the last byte
 const ALLOWED_EXT := ["json", "glb", "bin", "png", "jpg", "txt", "md", "pdf", "html"]
 
 ## Check a .cave pack and unpack it into user://caves/<id>. Returns [error, id];
 ## error is "" when it worked. expected_id: the id the catalog promised ("" for files).
 ## file_as: the folder name, when it is not the id inside the pack.
 func _unpack(pack: String, j: Dictionary, expected_id := "", file_as := "") -> Array:
-	var zip := ZIPReader.new()
-	if zip.open(pack) != OK:
+	var zip := CaveZip.new()
+	if not zip.open(pack):
 		return ["this is not a cave file (it could not be opened as a .cave / zip)", ""]
-	var files := zip.get_files()
+	var files := zip.files
 	if files.size() > MAX_FILES:
 		zip.close()
 		return ["this cave file has too many files inside", ""]
@@ -675,7 +684,7 @@ func _unpack(pack: String, j: Dictionary, expected_id := "", file_as := "") -> A
 		if not name.ends_with("/") and not name.get_extension().to_lower() in ALLOWED_EXT:
 			zip.close()
 			return ["this cave file contains an unexpected file (%s)" % name.left(60), ""]
-	var meta = JSON.parse_string(zip.read_file("cave.json").get_string_from_utf8())
+	var meta = JSON.parse_string(zip.read("cave.json").get_string_from_utf8())
 	if typeof(meta) != TYPE_DICTIONARY:
 		zip.close()
 		return ["the cave.json inside this file is broken", ""]
@@ -699,38 +708,46 @@ func _unpack(pack: String, j: Dictionary, expected_id := "", file_as := "") -> A
 
 	var staging := USER_CAVES.path_join(".%s.new" % id)
 	_remove_tree(staging)
-	DirAccess.make_dir_recursive_absolute(staging)
-	j["total"] = files.size()
+	j["total"] = 0
 	j["done"] = 0
 	for name in files:
-		if j["cancel"]:
-			zip.close()
-			_remove_tree(staging)
-			return ["cancelled", id]
+		j["total"] += files[name]["size"]
+	var room := _room_for(j["total"])
+	if room != "":
+		zip.close()
+		j["keep"] = true        # a download is still good: try again once there is room
+		return [room, id]
+	DirAccess.make_dir_recursive_absolute(staging)
+	for name in files:
 		if name.ends_with("/"):
 			continue
-		var data := zip.read_file(name)
-		if data.size() > MAX_FILE_BYTES:
-			zip.close()
-			_remove_tree(staging)
-			return ["a file inside is too big", id]
-		if name.get_extension().to_lower() == "glb" and (data.size() < 20 or data.slice(0, 4).get_string_from_ascii() != "glTF"):
-			zip.close()
-			_remove_tree(staging)
-			return ["the 3D model inside is broken", id]
 		var dest := staging.path_join(name)
 		DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
-		var out := FileAccess.open(dest, FileAccess.WRITE)
-		if out == null:
+		var err := zip.extract(name, dest, j)
+		if err == "" and name.get_extension().to_lower() == "glb" and not _is_glb(dest):
+			err = "the 3D model inside is broken"
+		if err != "":
 			zip.close()
 			_remove_tree(staging)
-			return ["could not write %s (disk full?)" % name, id]
-		out.store_buffer(data)
-		out.close()
-		j["done"] += 1
+			return [err, id]
 	zip.close()
 	_save_origin(staging, j)
 	return [_move_into_place(staging, USER_CAVES.path_join(id)), id]
+
+
+static func _is_glb(path: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.READ)
+	return f != null and f.get_length() >= 20 and f.get_buffer(4).get_string_from_ascii() == "glTF"
+
+
+## "" when this many bytes fit on the disk where caves are kept, otherwise what to tell the player.
+static func _room_for(bytes: int) -> String:
+	var d := DirAccess.open("user://")
+	var free := d.get_space_left() if d else 0
+	if free <= 0 or bytes + SPARE_BYTES <= free:       # 0: the system did not say
+		return ""
+	return "not enough disk space. This cave needs %s free, and there is %s" % [
+			CaveLibrary.human_size(bytes + SPARE_BYTES), CaveLibrary.human_size(free)]
 
 
 static func _move_into_place(staging: String, final: String) -> String:
@@ -829,6 +846,10 @@ func _import_locked(path: String, j: Dictionary, expected_id := "", file_as := "
 		id = file_as
 	var staging := USER_CAVES.path_join(".%s.new" % id)
 	_remove_tree(staging)
+	var room := _room_for(CaveLedger.size_of(path))
+	if room != "":
+		j["keep"] = true
+		return [room, id]
 	DirAccess.make_dir_recursive_absolute(staging)
 	if DirAccess.copy_absolute(path, staging.path_join("cave.locked")) != OK:
 		_remove_tree(staging)
@@ -974,7 +995,7 @@ func _on_install_done(id: String, err: String) -> void:
 	var j: Dictionary = _jobs[id]
 	(j["thread"] as Thread).wait_to_finish()
 	_thumbs.erase(id)
-	if is_ledger(id):
+	if is_ledger(id) and not j.get("keep", false):
 		_forget_partial(id)
 	if err == "" and not is_ledger(id):
 		var f := FileAccess.open(USER_CAVES.path_join(id).path_join("origin.json"), FileAccess.WRITE)

@@ -21,7 +21,7 @@ const STALL_SECONDS := 30.0            ## no data for this long: the connection 
 const BUSY_SECONDS := 600.0            ## how long to wait for the server's one-download-at-a-time rule
 const RETRIES := 5                     ## tries in a row without any progress
 const MAX_LIST_BYTES := 8_000_000
-const MAX_PACKAGE_BYTES := 2_000_000_000
+const MAX_PACKAGE_BYTES := 100_000_000_000
 const MAX_LOCKED_BYTES := 1_000_000_000
 const FORMATS := ["tiles-v1", "model", "locked-v1"]
 

@@ -7,6 +7,9 @@ extends RefCounted
 
 const KDF_ITERATIONS := 600_000
 const BLOCK := 8 << 20
+## The engine's ZIP writer makes a broken file above 4 GB, and a password-protected cave is put together in memory.
+const MAX_BYTES := 4_000_000_000
+const MAX_LOCKED_BYTES := 2_000_000_000
 const FULL := "The file could not be written. Is the disk full?"
 ## Keys that could tell where the scan was kept or where the cave lies in the real world. The pipeline
 ## does not write them into cave.json; this is for files somebody edited by hand.
@@ -23,6 +26,9 @@ static func pack(p: CaveProject, to: String, password: String, progress: Diction
 		if f[1] is String and not FileAccess.file_exists(f[1]):
 			return "%s is missing from the project." % f[0]
 		total += FileAccess.get_size(f[1]) if f[1] is String else f[1].size()
+	if total > (MAX_LOCKED_BYTES if password != "" else MAX_BYTES):
+		return "This cave is %s, and the most that can be saved %s is %s." % [CaveLibrary.human_size(total),
+				"with a password" if password != "" else "here", CaveLibrary.human_size(MAX_LOCKED_BYTES if password != "" else MAX_BYTES)]
 	progress["total"] = total * (2 if password != "" else 1)
 	progress["done"] = 0
 	var part := to + ".part"
@@ -178,11 +184,11 @@ static func _check(path: String, meta: Dictionary, files: Array, password: Strin
 	const BROKEN := "The file came out wrong and was not kept. Please try again."
 	if password != "":
 		return "" if CaveCrypto.read_public(path).get("id", "") == meta["id"] else BROKEN
-	var z := ZIPReader.new()
-	if z.open(path) != OK:
+	var z := CaveZip.new()
+	if not z.open(path):
 		return BROKEN
-	var inside := z.get_files()
-	var m = JSON.parse_string(z.read_file("cave.json").get_string_from_utf8())
+	var inside := z.files
+	var m = JSON.parse_string(z.read("cave.json").get_string_from_utf8())
 	z.close()
 	var complete := files.all(func(f): return f[0] in inside)
 	return "" if complete and m is Dictionary and m.get("id") == meta["id"] else BROKEN
